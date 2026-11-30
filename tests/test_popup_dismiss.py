@@ -205,6 +205,26 @@ class DismissTests(unittest.TestCase):
         self.picker.hide()
         self.assertFalse(self.picker.outside_click(20, 50, '0xabc'))
 
+    def test_utility_keeps_the_window_and_does_not_reopen_after_dismissal(self):
+        for close in (None, self.picker.close, lambda: self.picker.outside_click(20, 50, '0xabc')):
+            with self.subTest(close=close):
+                self.picker.window.show_all()
+                self.picker.stack.set_visible_child_name('manager')
+                with (patch.object(self.picker, 'preview', False),
+                      patch('auto_macro.threading.Thread') as thread,
+                      patch.object(self.picker.GLib, 'idle_add') as idle):
+                    self.picker.launch(Mock(), 'Utility done', keep_open=True)
+                    self.assertTrue(self.picker.window.get_visible())
+                    if close:
+                        close()
+                    thread.call_args.kwargs['target']()
+                    callback, *args = idle.call_args.args
+                callback(*args)
+                self.assertEqual(self.picker.window.get_visible(), close is None)
+                if close is None:
+                    self.assertEqual(self.picker.stack.get_visible_child_name(), 'manager')
+                self.assertFalse(self.picker.busy)
+
     def test_bar_press_waits_for_bar_toggle_instead_of_hiding_early(self):
         with tempfile.TemporaryDirectory() as directory:
             self.picker.popup_monitor = dict(name='Display', x=0, y=0)

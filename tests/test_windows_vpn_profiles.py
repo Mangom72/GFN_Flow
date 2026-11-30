@@ -72,6 +72,103 @@ class WireGuardProfileTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows VPN service')
 class ProfileServiceTests(unittest.TestCase):
+    def test_startup_comparison_is_a_separate_opt_in_for_nordvpn_japan(self):
+        import windows_vpn_service_worker as worker
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selected = profile_path(root, *LEGACY)
+            selected.write_text(profile(), encoding='utf-8')
+            with (patch.object(worker, 'PROFILE_DIR', root),
+                  patch.object(worker.vpn, 'PROFILE', selected),
+                  patch.object(worker, 'boot_id', return_value='100') as identity):
+                with self.assertRaisesRegex(ValueError, 'Enable auto-connect'):
+                    worker.change_boot_preference({'compare': True})
+                self.assertFalse(worker.change_boot_preference({'enabled': True})['boot_compare'])
+                self.assertTrue(worker.change_boot_preference({'compare': True})['boot_compare'])
+                self.assertEqual(worker.claim_boot(), {})
+                identity.return_value = '200'
+                self.assertEqual(worker.claim_boot(), {'boot': 'compare'})
+                self.assertEqual(worker.claim_boot(), {})
+                self.assertTrue(worker.change_boot_preference({'enabled': False})['boot_compare'])
+                identity.return_value = '300'
+                self.assertEqual(worker.claim_boot(), {})
+
+    def test_boot_comparison_waits_for_network_and_saves_a_report_without_touching_a_live_tunnel(self):
+        import windows_vpn_service_worker as worker
+        from windows_vpn_broker import latest_profile_report
+        winner = dict(hostname='jp123.nordvpn.com', city='Tokyo', samples=8, failures=0,
+                      latency=20, variation=1)
+        report = dict(version=2, tested_at=200, best=winner, results=[winner], direct=dict(winner))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selected = profile_path(root, *LEGACY)
+            selected.write_text(profile(), encoding='utf-8')
+            with (patch.object(worker, 'PROFILE_DIR', root),
+                  patch.object(worker.vpn, 'PROFILE', selected),
+                  patch.object(worker.vpn, 'service', return_value=4) as service,
+                  patch.object(worker.vpn, 'managed_routes', side_effect=[OSError('offline'), []]),
+                  patch.object(worker, 'BootCancellation') as cancellation,
+                  patch.object(worker, 'optimize', return_value=report) as scan):
+                worker.save_boot_preference(True, '200', True)
+                self.assertEqual(worker.compare_at_boot(LEGACY), {})
+                scan.assert_not_called()
+                service.return_value = 0
+                cancellation.return_value.is_set.return_value = True
+                self.assertEqual(worker.compare_at_boot(LEGACY), {})
+                scan.assert_not_called()
+                cancellation.return_value.is_set.return_value = False
+                self.assertEqual(worker.compare_at_boot(LEGACY), {'boot': 'retry'})
+                self.assertEqual(worker.compare_at_boot(LEGACY), {})
+                scan.assert_called_once()
+                catalog = worker.catalog()
+                self.assertEqual(catalog['boot_report']['best'], winner)
+                self.assertEqual(latest_profile_report(catalog, {**report, 'tested_at': 100}), report)
+                self.assertEqual(latest_profile_report(catalog, {**report, 'tested_at': 300})['tested_at'], 300)
+
+    def test_boot_opt_in_waits_for_a_new_boot_and_claims_it_once(self):
+        import windows_vpn_service_worker as worker
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selected = profile_path(root, *LEGACY)
+            with (patch.object(worker, 'PROFILE_DIR', root),
+                  patch.object(worker.vpn, 'PROFILE', selected),
+                  patch.object(worker, 'boot_id', return_value='100') as identity):
+                self.assertFalse(worker.catalog()['boot_auto'])
+                with self.assertRaisesRegex(ValueError, 'Select a VPN profile'):
+                    worker.change_boot_preference({'enabled': True})
+                selected.write_text(profile(), encoding='utf-8')
+                self.assertTrue(worker.change_boot_preference({'enabled': True})['boot_auto'])
+                self.assertEqual(worker.claim_boot(), {})
+                identity.return_value = '200'
+                self.assertEqual(worker.claim_boot(), {'boot': 'claimed'})
+                self.assertEqual(worker.claim_boot(), {})
+                identity.return_value = '300'
+                worker.suppress_boot()
+                self.assertEqual(worker.claim_boot(), {})
+                self.assertFalse(worker.change_boot_preference({'enabled': False})['boot_auto'])
+                identity.return_value = '400'
+                self.assertEqual(worker.claim_boot(), {})
+
+    def test_boot_connection_retries_when_unavailable_and_stops_when_disabled(self):
+        import windows_vpn_service_worker as worker
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selected = profile_path(root, *LEGACY)
+            selected.write_text(profile(), encoding='utf-8')
+            with (patch.object(worker, 'PROFILE_DIR', root),
+                  patch.object(worker.vpn, 'PROFILE', selected),
+                  patch.object(worker.vpn, 'SERVICE_WORKER', False),
+                  patch.object(worker.vpn, 'account_sid', return_value='S-1-5-18'),
+                  patch.object(worker.vpn, 'set_connected', side_effect=[OSError('network unavailable'), None]) as connect):
+                worker.save_boot_preference(True, '200')
+                self.assertEqual(worker.run('r'), {'boot': 'retry'})
+                self.assertEqual(worker.run('r'), {})
+                self.assertEqual(connect.call_count, 2)
+                connect.assert_called_with(True)
+                worker.change_boot_preference({'enabled': False})
+                self.assertEqual(worker.run('r'), {})
+                self.assertEqual(connect.call_count, 2)
+
     def test_import_does_not_switch_a_live_tunnel_and_selection_persists(self):
         from windows_vpn_service_worker import change_profile
         from windows_vpn import save_profile

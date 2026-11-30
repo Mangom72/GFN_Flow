@@ -42,6 +42,8 @@ foreach ($link in $links.GetEnumerator()) {
     $shortcut.Arguments = '-X utf8 "' + $entry + '" ' + $link.Value
     $shortcut.WorkingDirectory = $app
     $shortcut.Description = 'GFN Flow macro library'
+    $icon = Join-Path $app 'assets\gfn-flow.ico'
+    if (Test-Path -LiteralPath $icon) { $shortcut.IconLocation = "$icon,0" }
     $shortcut.Save()
 }
 if ($Launch) { Start-Process -FilePath $pythonw -ArgumentList ('-X utf8 "' + $entry + '" manage') -WorkingDirectory $app -WindowStyle Hidden }

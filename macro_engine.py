@@ -76,6 +76,9 @@ class MacroRunner:
                 raise login.LoginError('Save the game account in the editor first.')
             if 'pw' in steps:
                 password = login.get_secret(profile.credential_key)
+        if sys.platform == 'win32':
+            from windows_input import FOCUS_SETTLE_MS
+            self.wait(FOCUS_SETTLE_MS)  # Focus is checked throughout the wait.
         if macro['source_profile']:
             return self.legacy(macro, profile, settings, full or macro['kind'] == 'normal')
         parsed = [parse_step(step) for step in steps]

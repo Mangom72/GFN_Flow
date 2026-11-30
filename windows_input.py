@@ -131,9 +131,20 @@ class Input(c.Structure):
 
 
 send_input = api(user, 'SendInput', w.UINT, w.UINT, c.POINTER(Input), c.c_int)
-map_key = api(user, 'MapVirtualKeyW', w.UINT, w.UINT, w.UINT)
+map_key = api(user, 'MapVirtualKeyExW', w.UINT, w.UINT, w.UINT, w.HANDLE)
 get_layout = api(user, 'GetKeyboardLayout', w.HANDLE, w.DWORD)
 vk_key_scan = api(user, 'VkKeyScanExW', c.c_short, w.WCHAR, w.HANDLE)
+get_key_state = api(user, 'GetKeyState', c.c_short, w.INT)
+peek_message = api(user, 'PeekMessageW', w.BOOL, c.POINTER(w.MSG), w.HWND, w.UINT, w.UINT, w.UINT)
+to_unicode = api(user, 'ToUnicodeEx', w.INT, w.UINT, w.UINT, c.POINTER(w.BYTE), w.LPWSTR,
+                 w.INT, w.UINT, w.HANDLE)
+VK_SHIFT, VK_CAPITAL = 0x10, 0x14
+# Match the timing of ydotool's text and click actions on Linux.
+TEXT_HOLD_MS = TEXT_GAP_MS = 20
+CLICK_DELAY_MS = 25
+# Hiding the picker hands focus back to GFN. Its stream needs a moment to take
+# input again; input sent at once can be dropped, so wait before the first step.
+FOCUS_SETTLE_MS = 200
 
 # Linux evdev values are Set 1 scan codes for the main keyboard. Keep the
 # original macro format and translate extended keys at the device boundary.
@@ -168,30 +179,103 @@ def key_packet(code, down):
     raise login.LoginError(f'This key is unavailable on the Windows keyboard: {code}.')
 
 
-def mouse_packet(flags, data=0):
-    return Input(0, Payload(mouse=Mouse(0, 0, data & 0xffffffff, flags, 0, 0)))
+def mouse_packet(flags, data=0, dx=0, dy=0):
+    return Input(0, Payload(mouse=Mouse(dx, dy, data & 0xffffffff, flags, 0, 0)))
+
+
+MOUSEEVENTF_MOVE = 0x1
+MOUSEEVENTF_ABSOLUTE_MOVE = 0x1 | 0x4000 | 0x8000  # MOVE | VIRTUALDESK | ABSOLUTE
+system_metric = api(user, 'GetSystemMetrics', c.c_int, c.c_int)
+
+
+def pointer_to(x, y):
+    """Move the pointer with real input, then pin it to the exact pixel.
+
+    SetCursorPos alone is a silent warp: GFN never sees a mouse move, so its
+    stream can still place the cursor at the old position when the button
+    press arrives, and that click is lost. An absolute SendInput move goes
+    through the same input queue as the press, so GFN sees it first.
+    """
+    left, top = system_metric(76), system_metric(77)
+    width, height = max(1, system_metric(78)), max(1, system_metric(79))
+    # Windows maps a normalized value n to left + n * width // 65536; invert exactly.
+    nx = ((x - left) * 65536 + width - 1) // width
+    ny = ((y - top) * 65536 + height - 1) // height
+    emit(Input(0, Payload(mouse=Mouse(nx, ny, 0, MOUSEEVENTF_ABSOLUTE_MOVE, 0, 0))))
+    if cursor_position() != (x, y):
+        move_cursor(x, y)  # Correct rounding by at most a pixel.
+
+
+def nudge_mouse(dx, dy):
+    """Send relative mouse motion like ydotool mousemove on Linux.
+
+    SetCursorPos only warps the pointer: it produces no raw input (WM_INPUT)
+    and does not reset the session idle timer, so GeForce NOW never sees it.
+    """
+    emit(mouse_packet(MOUSEEVENTF_MOVE, dx=dx, dy=dy))
+
+
+def tap(press, release, hold_ms):
+    try:
+        emit(*press)
+        time.sleep(hold_ms / 1000)
+    finally:
+        emit(*release)
+
+
+def caps_locked():
+    # GetKeyState is queue based. Give the playback thread a queue and let
+    # Windows process pending state updates before reading the toggle bit.
+    peek_message(c.byref(w.MSG()), None, 0, 0, 0)
+    return bool(get_key_state(VK_CAPITAL) & 1)
+
+
+def text_key(char, layout, caps_lock):
+    mapping = vk_key_scan(char, layout) if ord(char) <= 0xffff else -1
+    if not 0 <= mapping <= 0x1ff:
+        return None  # Only the unmodified and Shift mappings are emitted as keys.
+    vk = mapping & 0xff
+    scan = map_key(vk, 0, layout)
+    if not scan:
+        return None
+    shift = bool(mapping & 0x100)
+    if not caps_lock:
+        return scan, shift
+    # Retain physical keys for streamed games. Ask the active layout which
+    # Shift state produces the requested character with Caps Lock enabled.
+    state, output = (w.BYTE * 256)(), c.create_unicode_buffer(8)
+    state[VK_CAPITAL] = 1
+    for candidate in (shift, not shift):
+        state[VK_SHIFT] = 0x80 if candidate else 0
+        length = to_unicode(vk, scan, state, output, len(output), 4, layout)  # Do not change dead-key state.
+        if length == 1 and output[0] == char:
+            return scan, candidate
+    return None
 
 
 def type_text(text, delay_ms):
-    thread = get_pid(foreground(), None)
+    target = foreground()
+    thread = get_pid(target, None)
     layout = get_layout(thread)
+    caps_lock = caps_locked()
+    # The Linux runner omits --key-delay for nonpositive values, so ydotool
+    # uses its default instead of sending the whole string without pauses.
+    gap = (delay_ms if delay_ms > 0 else TEXT_GAP_MS) / 1000
     for char in text:
-        vk = vk_key_scan(char, layout) if ord(char) <= 0xffff else -1
-        if 0 <= vk <= 0x1ff:
-            scan = map_key(vk & 0xff, 0)
-            if scan:
-                keys = [key_packet(42, True)] if vk & 0x100 else []
-                keys.extend((keyboard_packet(scan, 8), keyboard_packet(scan, 10)))
-                if vk & 0x100:
-                    keys.append(key_packet(42, False))
-                emit(*keys)
-                if delay_ms:
-                    time.sleep(delay_ms / 1000)
-                continue
-        for (unit,) in struct.iter_unpack('<H', char.encode('utf-16-le')):
-            emit(keyboard_packet(unit, 4), keyboard_packet(unit, 6))
-        if delay_ms:
-            time.sleep(delay_ms / 1000)
+        if foreground() != target:
+            raise login.LoginError('Game focus changed during text input.')
+        key = text_key(char, layout, caps_lock)
+        if key is None:
+            for (unit,) in struct.iter_unpack('<H', char.encode('utf-16-le')):
+                tap((keyboard_packet(unit, 4),), (keyboard_packet(unit, 6),), TEXT_HOLD_MS)
+        else:
+            scan, shift = key
+            press, release = (keyboard_packet(scan, 8),), (keyboard_packet(scan, 10),)
+            if shift:
+                press = (key_packet(42, True), *press)
+                release = (*release, key_packet(42, False))
+            tap(press, release, TEXT_HOLD_MS)
+        time.sleep(gap)
 
 
 def input_command(argv):
@@ -231,9 +315,12 @@ def click(window, profile, x, y):
     if not (current.x <= point[0] < current.x + current.width and
             current.y <= point[1] < current.y + current.height):
         raise login.LoginError('Macro point is outside the game window.')
-    move_cursor(*point)
+    pointer_to(*point)
+    # Let the stream deliver the move before the press, so the press lands on it.
+    time.sleep(CLICK_DELAY_MS / 1000)
     login.verify_window(current)
-    input_command(['ydotool', 'click', '0xC0'])
+    tap((mouse_packet(0x2),), (mouse_packet(0x4),), CLICK_DELAY_MS)
+    time.sleep(CLICK_DELAY_MS / 1000)
 
 
 class Credential(c.Structure):
@@ -321,7 +408,7 @@ def configure():
     login.active_window = active_window
     login.all_windows = all_windows
     login.cursor_position = cursor_position
-    login.move_cursor = move_cursor
+    login.move_cursor = pointer_to  # Macro "move" steps must reach GFN too.
     login.click = click
     login.run = input_command
     login.type_text = type_text

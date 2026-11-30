@@ -73,9 +73,13 @@ def profiles(op=b'p', payload=None):
     return event
 
 
-def benchmark_matches(report):
-    catalog = profiles()
-    return tuple(catalog['active']) == LEGACY and report.get('profile_revision') == catalog['benchmark_id']
+def latest_profile_report(catalog, manual_report):
+    if tuple(catalog['active']) != LEGACY:
+        return {}
+    revision = catalog['benchmark_id']
+    reports = (manual_report, catalog.get('boot_report', {}))
+    return max((report for report in reports if report and report.get('profile_revision') == revision),
+               key=lambda report: report['tested_at'], default={})
 
 
 def scan(progress, cancel):

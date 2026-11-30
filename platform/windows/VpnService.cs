@@ -14,17 +14,23 @@ sealed class VpnService : ServiceBase
     const string Done = "{\"type\":\"done\"}";
     const string Error = "{\"type\":\"error\",\"message\":\"The VPN service could not complete the request.\"}";
     const string Busy = "{\"type\":\"error\",\"message\":\"Another VPN action is running.\"}";
+    const string BootClaimed = "{\"type\": \"done\", \"boot\": \"claimed\"}";
+    const string BootCompare = "{\"type\": \"done\", \"boot\": \"compare\"}";
+    const string BootRetry = "{\"type\": \"done\", \"boot\": \"retry\"}";
     const int FrameLimit = 32768;
     static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
     static readonly string Data = Path.Combine(Root, "data");
+    static readonly string ProfileDir = Path.Combine(Data, "MacroStudioNative", "vpn");
     static readonly string Cancel = Path.Combine(Data, "cancel");
     static readonly string Python = Path.Combine(Root, "python", "python.exe");
     static readonly string Worker = Path.Combine(Root, "app", "windows_vpn_service_worker.py");
     static readonly Encoding Utf8 = new UTF8Encoding(false);
     readonly ManualResetEvent stopping = new ManualResetEvent(false);
+    readonly ManualResetEvent bootInterrupted = new ManualResetEvent(false);
     readonly object operation = new object();
     readonly object cancellation = new object();
     bool scanning;
+    bool bootComparing;
     Thread listener;
     SecurityIdentifier owner;
 
@@ -35,6 +41,7 @@ sealed class VpnService : ServiceBase
     {
         owner = new SecurityIdentifier(File.ReadAllText(Path.Combine(Root, "owner.sid")).Trim());
         stopping.Reset();
+        bootInterrupted.Reset();
         listener = new Thread(Listen) { IsBackground = true, Name = "GFN VPN pipe" };
         listener.Start();
     }
@@ -68,6 +75,8 @@ sealed class VpnService : ServiceBase
     void Listen()
     {
         RunWorker('x', null);
+        if (File.Exists(Path.Combine(ProfileDir, "boot-auto.json")))
+            ThreadPool.QueueUserWorkItem(_ => BootConnect());
         while (!stopping.WaitOne(0))
         {
             NamedPipeServerStream pipe = null;
@@ -87,6 +96,78 @@ sealed class VpnService : ServiceBase
             catch (IOException) { if (stopping.WaitOne(100)) return; }
             finally { if (pipe != null) pipe.Dispose(); }
         }
+    }
+
+    void BootConnect()
+    {
+        try
+        {
+            var cancel = new WaitHandle[] { stopping, bootInterrupted };
+            bool claimed = false;
+            bool compare = false;
+            // Wait outside the operation lock so manual controls remain available between attempts.
+            int[] delays = { 0, 5000, 15000, 30000, 45000 };
+            for (int attempt = 0; attempt < delays.Length; attempt++)
+            {
+                if (WaitHandle.WaitAny(cancel, delays[attempt]) != WaitHandle.WaitTimeout) return;
+                lock (operation)
+                {
+                    if (WaitHandle.WaitAny(cancel, 0) != WaitHandle.WaitTimeout) return;
+                    if (!claimed)
+                    {
+                        string result = RunWorker('k', null);
+                        if (result == BootRetry) continue;
+                        compare = result == BootCompare;
+                        if (result != BootClaimed && !compare) return;
+                        claimed = true;
+                    }
+                    if (compare)
+                    {
+                        string result = RunScan('v', null, true);
+                        if (result == BootRetry && attempt + 1 < delays.Length) continue;
+                        compare = false;
+                        if (WaitHandle.WaitAny(cancel, 0) != WaitHandle.WaitTimeout) return;
+                    }
+                    if (RunWorker('r', null) != BootRetry) return;
+                }
+            }
+        }
+        catch (Exception) { /* Failure at boot must not take down the manual controls. */ }
+    }
+
+    string RunScan(char code, Stream stream, bool boot)
+    {
+        lock (cancellation)
+        {
+            File.Delete(Cancel);
+            scanning = true;
+            bootComparing = boot;
+        }
+        try { return RunWorker(code, stream) ?? Error; }
+        finally
+        {
+            lock (cancellation)
+            {
+                scanning = false;
+                bootComparing = false;
+                File.Delete(Cancel);
+            }
+            if (RunWorker('x', null) != "{\"type\": \"done\"}")
+                throw new InvalidOperationException("Could not remove the probe tunnel.");
+        }
+    }
+
+    bool EnterOperation(byte code)
+    {
+        if (Monitor.TryEnter(operation)) return true;
+        if (code != '0' && code != '1') return false;
+        lock (cancellation)
+        {
+            if (!bootComparing) return false;
+            bootInterrupted.Set();
+            File.WriteAllText(Cancel, "");
+        }
+        return Monitor.TryEnter(operation, 25000);
     }
 
     static bool Send(Stream stream, string line)
@@ -136,9 +217,8 @@ sealed class VpnService : ServiceBase
             if (stopping.WaitOne(0)) return;
             if (code[0] == 's')
             {
-                var profiles = Path.Combine(Data, "MacroStudioNative", "vpn");
-                Send(pipe, File.Exists(Path.Combine(profiles, "gfn-jp.conf")) ||
-                    File.Exists(Path.Combine(profiles, "selected.json")) ? Done : Error);
+                Send(pipe, File.Exists(Path.Combine(ProfileDir, "gfn-jp.conf")) ||
+                    File.Exists(Path.Combine(ProfileDir, "selected.json")) ? Done : Error);
                 return;
             }
             if (code[0] == 'c')
@@ -152,7 +232,7 @@ sealed class VpnService : ServiceBase
             }
             if (code[0] == 'p') { Send(pipe, RunWorker('p', null) ?? Error); return; }
             byte[] payload = null;
-            if (code[0] == 'i' || code[0] == 'u')
+            if (code[0] == 'i' || code[0] == 'u' || code[0] == 'a')
             {
                 var header = new byte[4];
                 if (!ReadExact(pipe, header, deadline)) return;
@@ -163,32 +243,14 @@ sealed class VpnService : ServiceBase
             }
             else if (code[0] != '0' && code[0] != '1' && code[0] != 'b')
             { Send(pipe, Error); return; }
-            if (!Monitor.TryEnter(operation)) { Send(pipe, Busy); return; }
+            if (!EnterOperation(code[0])) { Send(pipe, Busy); return; }
             string result = Error;
             try
             {
-                if (code[0] == 'b')
-                {
-                    lock (cancellation)
-                    {
-                        File.Delete(Cancel);
-                        scanning = true;
-                    }
-                }
-                result = RunWorker((char)code[0], pipe, payload) ?? Error;
+                if (code[0] == '0' || code[0] == '1') bootInterrupted.Set();
+                result = code[0] == 'b' ? RunScan('b', pipe, false) : RunWorker((char)code[0], pipe, payload) ?? Error;
             }
-            finally
-            {
-                try
-                {
-                    if (code[0] == 'b')
-                    {
-                        lock (cancellation) { scanning = false; File.Delete(Cancel); }
-                        if (RunWorker('x', null) != "{\"type\": \"done\"}") result = Error;
-                    }
-                }
-                finally { Monitor.Exit(operation); }
-            }
+            finally { Monitor.Exit(operation); }
             Send(pipe, result);
         }
         catch (IOException) { }
@@ -205,7 +267,7 @@ sealed class VpnService : ServiceBase
         using (var process = Process.Start(info))
         using (var timer = new Timer(_ => {
             try { if (!process.HasExited) process.Kill(); } catch (Exception) { }
-        }, null, code == 'b' ? 240000 : 85000, Timeout.Infinite))
+        }, null, code == 'b' ? 240000 : code == 'v' ? 110000 : 85000, Timeout.Infinite))
         {
             if (payload != null)
             {

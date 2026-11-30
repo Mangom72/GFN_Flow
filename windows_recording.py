@@ -4,6 +4,7 @@ from ctypes import wintypes as w
 import time
 
 from windows_input import EXTENDED, SPECIAL_VK, api, cursor_position, kernel, user
+from windows_host import keyboard_modifiers
 
 callback_type = c.WINFUNCTYPE(w.LPARAM, c.c_int, w.WPARAM, w.LPARAM)
 set_hook = api(user, 'SetWindowsHookExW', w.HANDLE, c.c_int, callback_type, w.HMODULE, w.DWORD)
@@ -30,9 +31,13 @@ class MouseEvent(c.Structure):
 
 
 class InputDevices:
-    def __init__(self, keyboard=True, mouse=True):
+    def __init__(self, keyboard=True, mouse=True, ignored_chords=()):
         self.events = []
         self.hooks = []
+        self.ignored_chords = frozenset(ignored_chords)
+        self.shortcut_keys = {key for _, key in self.ignored_chords}
+        self.ignored_held = set()
+        self.recorded_held = set()
         self.point = cursor_position()
         self.keyboard = callback_type(self.on_key)
         self.mouse = callback_type(self.on_mouse)
@@ -54,10 +59,26 @@ class InputDevices:
         if code >= 0:
             event = KeyEvent.from_address(address)
             if not event.flags & 0x12:
-                key = special.get(event.vk, scans.get(event.scan) if event.flags & 1 else event.scan)
-                if key:
-                    self.add(1, key, int(not event.flags & 0x80), 'keyboard')
+                down = not event.flags & 0x80
+                if event.vk not in self.shortcut_keys or self.record_shortcut_key(event.vk, down):
+                    key = special.get(event.vk, scans.get(event.scan) if event.flags & 1 else event.scan)
+                    if key:
+                        self.add(1, key, int(down), 'keyboard')
         return next_hook(None, code, message, address)
+
+    def record_shortcut_key(self, vk, down):
+        if vk in self.ignored_held:
+            if not down:
+                self.ignored_held.remove(vk)
+            return False
+        if not down:
+            self.recorded_held.discard(vk)
+        elif vk not in self.recorded_held:
+            if (keyboard_modifiers(), vk) in self.ignored_chords:
+                self.ignored_held.add(vk)
+                return False
+            self.recorded_held.add(vk)
+        return True
 
     def on_mouse(self, code, message, address):
         if code >= 0:

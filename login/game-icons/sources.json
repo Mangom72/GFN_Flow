@@ -1,0 +1,45 @@
+{
+  "forza": {
+    "page": "https://store.steampowered.com/app/1551360/",
+    "image": "https://cdn.akamai.steamstatic.com/steam/apps/1551360/library_600x900.jpg",
+    "resolved_image": "https://cdn.akamai.steamstatic.com/steam/apps/1551360/library_600x900.jpg",
+    "size": [
+      300,
+      450
+    ]
+  },
+  "palworld": {
+    "page": "https://store.steampowered.com/app/1623730/",
+    "image": "https://cdn.akamai.steamstatic.com/steam/apps/1623730/library_600x900.jpg",
+    "resolved_image": "https://cdn.akamai.steamstatic.com/steam/apps/1623730/library_600x900.jpg",
+    "size": [
+      300,
+      450
+    ]
+  },
+  "nte": {
+    "page": "https://play.google.com/store/apps/details?id=com.hottagames.nte&hl=en",
+    "image": "https://play-lh.googleusercontent.com/TGl3DdDbi4hty6ooOhEvv_2s5tkpGLbL6derP8y5hK-_Bw--Ve375b08ba9HHQ9ueRpoQ9oye1T_T24BJriLUmw=s0-br30"
+  },
+  "zzz": {
+    "page": "https://play.google.com/store/apps/details?id=com.HoYoverse.Nap&hl=en",
+    "image": "https://play-lh.googleusercontent.com/N8j-t_IXvDvqFzN3U_19OJPIyAHHgljwVa7TMyCYpdRXRykalU3HKq9u9oPnzDXEkUOX1yyuX16yuWNDrUC_Uw=s0-br30"
+  },
+  "genshin": {
+    "page": "https://play.google.com/store/apps/details?id=com.miHoYo.GenshinImpact&hl=en",
+    "image": "https://play-lh.googleusercontent.com/PQEqjOxr-3uZaNHmWoQinLVQQ9fbSegMKXmqgFm5nGgagqC2REH-1er3BguYStWbH3YStijj5WH1DDlwPh2ehw=s0-br30"
+  },
+  "starrail": {
+    "page": "https://play.google.com/store/apps/details?id=com.HoYoverse.hkrpgoversea&hl=en",
+    "image": "https://play-lh.googleusercontent.com/aWrGocSA7hEuk1qAPe7L4T57LvLKrwwH26cK2_LOqxRQMQX7j3uHYojC-EKWgYEV2PdrmE0ahqvvhLhXrAGk6Q=s0-br30"
+  },
+  "cyberpunk": {
+    "page": "https://store.steampowered.com/app/1091500/",
+    "image": "https://cdn.akamai.steamstatic.com/steam/apps/1091500/library_600x900.jpg",
+    "resolved_image": "https://cdn.akamai.steamstatic.com/steam/apps/1091500/library_600x900.jpg",
+    "size": [
+      300,
+      450
+    ]
+  }
+}

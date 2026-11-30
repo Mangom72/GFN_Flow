@@ -1,5 +1,131 @@
 """Settings stay inside the same popup and preserve the page beneath them."""
-from preferences import F9_SCOPES
+import sys
+
+from preferences import DEFAULT_SHORTCUTS, F9_SCOPES, shortcut_error, shortcut_label
+
+
+SHORTCUT_TITLES = dict(picker='Open / stop macros', vpn='VPN on / off', hotspot='Toggle hotspot')
+
+
+class ShortcutSettings:
+    def __init__(self, picker):
+        self.picker = picker
+        self.target = None
+        self.status = ''
+        Gtk = picker.Gtk
+        self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.root.get_style_context().add_class('context-bar')
+        self.root.set_margin_top(12)
+        self.root.pack_start(picker.label('Shortcuts', 'section'), False, False, 0)
+        self.buttons = {}
+        self.windows = sys.platform == 'win32'
+        for action, title in SHORTCUT_TITLES.items():
+            row = Gtk.Box(spacing=12)
+            row.pack_start(picker.label(title), True, True, 0)
+            if self.windows:
+                button = Gtk.Button()
+                button.set_size_request(90, -1)
+                button.connect('clicked', lambda _, action=action: self.begin(action))
+                row.pack_end(button, False, False, 0)
+                self.buttons[action] = button
+            else:
+                row.pack_end(picker.label(DEFAULT_SHORTCUTS[action], 'shortcut-key'), False, False, 0)
+            self.root.pack_start(row, False, False, 0)
+        if self.windows:
+            self.root.pack_start(picker.label('Select a shortcut, then press the new key.', 'muted'), False, False, 0)
+            self.notice = picker.label('', 'muted', localize=False)
+            self.notice.set_no_show_all(True)
+            self.root.pack_start(self.notice, False, False, 0)
+            reset = picker.button('Restore default shortcuts', lambda: self.save(DEFAULT_SHORTCUTS))
+            reset.set_halign(Gtk.Align.END)
+            self.root.pack_start(reset, False, False, 0)
+            picker.localizer.bind(self.root, 'render', lambda _: self.refresh())
+            picker.stack.connect('notify::visible-child-name', self.page_changed)
+
+    def page_changed(self, stack, *_):
+        if stack.get_visible_child_name() != 'settings':
+            self.cancel()
+
+    def refresh(self):
+        hotkeys = getattr(self.picker, 'hotkeys', None)
+        for action, button in self.buttons.items():
+            current = self.picker.shortcut_name(action)
+            button.set_label(self.picker.tr('Press a key…') if action == self.target else current)
+            button.get_accessible().set_name(f'{self.picker.tr(SHORTCUT_TITLES[action])}: {button.get_label()}')
+        status = self.status or ('Saved shortcuts were unavailable at startup. Check the current shortcuts.'
+                                 if hotkeys and hotkeys.startup_warning else '')
+        self.notice.set_text(self.picker.tr(status))
+        self.notice.set_visible(bool(status))
+
+    def begin(self, action):
+        if self.target == action:
+            self.cancel()
+            return
+        self.target = action
+        self.status = 'Use F1–F12 with optional Ctrl, Alt or Shift. Esc cancels.'
+        hotkeys = getattr(self.picker, 'hotkeys', None)
+        if hotkeys:
+            hotkeys.capturing = True
+        self.refresh()
+
+    def cancel(self):
+        if not self.target:
+            return
+        self.target, self.status = None, ''
+        hotkeys = getattr(self.picker, 'hotkeys', None)
+        if hotkeys:
+            hotkeys.capturing = False
+        self.refresh()
+
+    def key(self, event):
+        if not self.target:
+            return False
+        from gi.repository import Gdk
+        if event.keyval == Gdk.KEY_Escape:
+            self.cancel()
+            return True
+        if event.keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R, Gdk.KEY_Alt_L,
+                           Gdk.KEY_Alt_R, Gdk.KEY_Shift_L, Gdk.KEY_Shift_R):
+            return True
+        masks = Gdk.ModifierType
+        if (Gdk.KEY_F1 <= event.keyval <= Gdk.KEY_F12
+                and not event.state & (masks.SUPER_MASK | masks.META_MASK | masks.MOD4_MASK)):
+            modifiers = sum(flag for mask, flag in ((masks.MOD1_MASK, 1), (masks.CONTROL_MASK, 2),
+                                                    (masks.SHIFT_MASK, 4)) if event.state & mask)
+            self.capture_chord((modifiers, event.keyval - Gdk.KEY_F1 + 0x70))
+        else:
+            self.status = 'Use F1–F12 with optional Ctrl, Alt or Shift. Esc cancels.'
+            self.refresh()
+        return True
+
+    def capture_chord(self, chord):
+        if not self.target:
+            return
+        modifiers, key = chord
+        candidate = shortcut_label(chord) if modifiers <= 7 and 0x70 <= key <= 0x7b else ''
+        self.status = shortcut_error(self.target, candidate) or ''
+        if self.status:
+            self.refresh()
+            return
+        shortcuts = {action: self.picker.shortcut_name(action) for action in SHORTCUT_TITLES}
+        if any(candidate == label for action, label in shortcuts.items() if action != self.target):
+            self.status = 'Choose a different shortcut for each action.'
+            self.refresh()
+            return
+        shortcuts[self.target] = candidate
+        self.save(shortcuts)
+
+    def save(self, shortcuts):
+        try:
+            self.picker.change_shortcuts(shortcuts)
+        except OSError:
+            self.status = 'Unable to save settings.'
+        except ValueError as error:
+            self.status = str(error)
+        else:
+            self.cancel()
+            self.status = ''
+        self.refresh()
 
 
 class SettingsPage:
@@ -67,21 +193,11 @@ class SettingsPage:
         self.reopen_after_macro.set_active(picker.preferences.data['reopen_after_macro'])
         row('Reopen picker after normal macros', self.reopen_after_macro)
 
-        shortcuts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        shortcuts.get_style_context().add_class('context-bar')
-        shortcuts.set_margin_top(12)
-        shortcuts.pack_start(picker.label('Shortcuts', 'section'), False, False, 0)
-        for key, title in [('F9', 'Open / stop macros'), ('F10', 'VPN on / off'), ('F12', 'Toggle hotspot')]:
-            line = Gtk.Box(spacing=12)
-            key_label = picker.label(key, 'shortcut-key')
-            key_label.set_size_request(36, -1)
-            line.pack_start(key_label, False, False, 0)
-            line.pack_start(picker.label(title), True, True, 0)
-            shortcuts.pack_start(line, False, False, 0)
+        self.shortcuts = ShortcutSettings(picker)
         from ui_vpn import VpnPanel
         self.vpn = VpnPanel(picker)
         content.pack_start(self.vpn.root, False, False, 0)
-        content.pack_start(shortcuts, False, False, 0)
+        content.pack_start(self.shortcuts.root, False, False, 0)
         self.notice = picker.label('', 'input-error')
         self.notice.set_no_show_all(True)
         self.root.pack_end(self.notice, False, False, 0)

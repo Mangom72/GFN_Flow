@@ -1302,9 +1302,9 @@ def calibration_prompt(profile_name: str, labels: tuple[str, ...], index: int, t
     )
 
 
-def calibrate_profile(profiles: list[Profile]) -> None:
+def calibrate_profile(profiles: list[Profile], *, window: Window | None = None) -> None:
     require_commands("hyprctl")
-    window = active_window()
+    window = window or active_window()
     profile = detect_profile(profiles, window.title)
     if profile is None:
         raise LoginError("보정할 게임의 로그인 화면을 활성화한 뒤 Ctrl+Alt+M을 누르세요")
@@ -1312,6 +1312,8 @@ def calibrate_profile(profiles: list[Profile]) -> None:
         raise LoginError("GFN 창 크기를 확인할 수 없어 보정을 중단했습니다")
 
     old_points = calibration_points(profile)
+    if not old_points:
+        raise LoginError("This login profile has no click positions to calibrate.")
     labels = CALIBRATION_LABELS.get(profile.name, ())
     state: dict[str, object] = {
         "profile": profile.name,
@@ -1331,7 +1333,7 @@ def calibrate_profile(profiles: list[Profile]) -> None:
     calibration_prompt(profile.name, labels, 0, len(old_points))
 
 
-def capture_calibration_point(profiles: list[Profile]) -> None:
+def capture_calibration_point(profiles: list[Profile]) -> bool:
     require_commands("hyprctl")
     state = read_calibration_state()
     profile_name = str(state.get("profile", ""))
@@ -1349,8 +1351,8 @@ def capture_calibration_point(profiles: list[Profile]) -> None:
 
     global_x, global_y = cursor_position()
 
-    local_x = global_x - int(saved_window.get("x", 0))
-    local_y = global_y - int(saved_window.get("y", 0))
+    local_x = global_x - current.x
+    local_y = global_y - current.y
     if not (0 <= local_x < current.width and 0 <= local_y < current.height):
         raise LoginError("마우스를 GFN 창 안의 지정할 위치에 올려놓으세요")
 
@@ -1365,7 +1367,7 @@ def capture_calibration_point(profiles: list[Profile]) -> None:
     if len(new_points) < len(old_points):
         write_calibration_state(state)
         calibration_prompt(profile.name, labels, len(new_points), len(old_points))
-        return
+        return False
 
     window = Window(
         address=str(saved_window.get("address", "")),
@@ -1380,6 +1382,7 @@ def capture_calibration_point(profiles: list[Profile]) -> None:
     CALIBRATION_STATE.unlink(missing_ok=True)
     summary = " · ".join(f"{point[0]},{point[1]}" for point in new_points)
     show_widget(f"{profile.name} 좌표 보정 완료", summary, tone="ok", expires=6)
+    return True
 
 
 def cancel_calibration() -> None:
@@ -1468,7 +1471,14 @@ def main() -> int:
         connect_japan_vpn(None, profiles, force=args.force, monitor=False)
         return 0
     if args.command == "vpn":
-        connect_japan_vpn(active_window(), profiles, force=args.force)
+        if args.window_address:
+            window = next((item for item in all_windows() if item.address == args.window_address
+                           and GFN_APP_CLASSES.search(item.window_class)), None)
+            if window is None:
+                raise LoginError("The GeForce NOW window is no longer available.")
+        else:
+            window = active_window()
+        connect_japan_vpn(window, profiles, force=args.force)
         return 0
     if args.command == "credentials":
         credential_dialog(profiles)

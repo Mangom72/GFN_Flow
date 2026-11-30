@@ -1,3 +1,4 @@
+<p align="center"><img src="assets/gfn-flow.png" alt="" width="96" height="96"></p>
 <h1 align="center">GFN Flow</h1>
 
 <p align="center">
@@ -64,6 +65,8 @@ Windows VPN 설정에서는 **NordVPN · Proton VPN Free/Plus · Mullvad · Surf
 
 **설정 → VPN**에서 제공업체와 국가를 선택하고 파일을 가져온 뒤 **이 프로필 사용**을 누릅니다. 국가 목록은 한글·영문 이름과 두 글자 코드로 검색할 수 있습니다.
 
+**재부팅 후 VPN 자동 연결**을 켜면 앱을 열기 전에도 Windows 시작 시 선택한 프로필에 연결합니다.
+
 <details>
 <summary><strong>VPN 설정 화면과 설치 조건</strong></summary>
 
@@ -79,13 +82,17 @@ WireGuard와 전용 VPN 서비스를 처음 설치할 때 관리자 권한이 �
 
 ## 자주 쓰는 단축키
 
-| 키 | 동작 |
+Windows에서는 **설정 → 단축키**에서 아래 세 단축키를 바꿀 수 있습니다. F1~F12에 Ctrl, Alt, Shift를 조합할 수 있으며, F12는 핫스팟에만 지정할 수 있습니다. **기본 단축키 복원**으로 아래 설정을 되돌릴 수 있습니다.
+
+| 기본 키 | 동작 |
 | --- | --- |
 | <kbd>F9</kbd> | 로그인·매크로 목록 열기 / 실행 중지 |
 | <kbd>F10</kbd> | 선택한 VPN 연결·해제 |
 | <kbd>F12</kbd> | Windows에서 GFN 창에 포커스가 있을 때 모바일 핫스팟 전환 |
 | <kbd>Ctrl</kbd> + <kbd>1</kbd>–<kbd>5</kbd> | 스튜디오의 다섯 탭 이동 |
 | <kbd>Esc</kbd> | 이전 화면으로 이동 |
+
+기존 로그인 프로필의 클릭 위치는 게임을 연 뒤 도구 모음의 **로그인 위치 보정**으로 바꿀 수 있습니다. 안내된 위치에 마우스를 올리고 **Ctrl+Alt+Space**로 기록하십시오. **F9**로 취소할 수 있습니다.
 
 <details>
 <summary><strong>스튜디오 화면과 탭 전환 보기</strong></summary>

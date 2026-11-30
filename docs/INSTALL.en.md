@@ -59,6 +59,10 @@ Existing `~/.config/auto-macro` libraries and legacy login profiles are read in 
 3. Download a single-server WireGuard configuration from [NordVPN](https://support.nordvpn.com/hc/en-us/articles/51470867535633), [Proton VPN Free or Plus](https://protonvpn.com/support/wireguard-configurations), [Mullvad](https://mullvad.net/en/help/wireguard-app-windows), or [Surfshark](https://support.surfshark.com/hc/en-us/articles/6586553044498).
 4. In **Settings → VPN**, select the provider and country that match the file, import it, and choose **Use profile** to assign it to F10.
 
+Enable **Connect VPN after restart** to connect the selected profile when Windows starts. It is off by default. Disconnecting with F10 leaves the VPN off until you reconnect it or restart Windows.
+
+For a NordVPN Japan profile, enable **Compare VPN servers at startup** to connect to the best VPN server from a startup test. If the test fails or GeForce NOW is already running, the current server is used.
+
 Disconnect before changing the active profile. Available servers depend on your provider and plan. Keep the WireGuard configuration private because it contains a private key.
 
 ## Verify the download

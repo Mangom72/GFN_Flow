@@ -2,18 +2,44 @@
 import json
 import os
 from pathlib import Path
+import re
 
+DEFAULT_SHORTCUTS = dict(picker='F9', vpn='F10', hotspot='F12')
+SHORTCUT_MODIFIERS = (('Ctrl', 2), ('Alt', 1), ('Shift', 4))
+SHORTCUT_KEYS = re.compile(r'(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?F(?:[1-9]|1[0-2])\Z')
 DEFAULTS = dict(language='en', animations=True, size='standard', f9_scope='always',
-                first_f9=True, reopen_after_macro=True)
+                first_f9=True, reopen_after_macro=True, shortcuts=DEFAULT_SHORTCUTS)
 SIZES = dict(compact=(360, 480, 520), standard=(430, 520, 600), large=(600, 600, 680))
 F9_SCOPES = dict(always='Always', running='When GeForce NOW is running',
                  focused='When GeForce NOW is focused', game='When a GFN game is running')
 
 
+def shortcut_chord(label):
+    parts = label.split('+')
+    return (sum(mask for name, mask in SHORTCUT_MODIFIERS if name in parts[:-1]),
+            0x6f + int(parts[-1][1:]))
+
+
+def shortcut_label(chord):
+    modifiers, key = chord
+    return '+'.join([name for name, mask in SHORTCUT_MODIFIERS if modifiers & mask]
+                    + [f'F{key - 0x6f}'])
+
+
+def shortcut_error(action, label):
+    if not isinstance(label, str) or not SHORTCUT_KEYS.fullmatch(label):
+        return 'Choose F1–F12, with optional Ctrl, Alt or Shift.'
+    if action != 'hotspot' and label.split('+')[-1] == 'F12':
+        return 'Windows reserves F12. It can only be used for the hotspot shortcut.'
+    if label == 'Alt+F4':
+        return 'Alt+F4 is reserved for closing windows.'
+    return None
+
+
 class Preferences:
     def __init__(self, path):
         self.path = Path(path)
-        self.data = DEFAULTS.copy()
+        self.data = {**DEFAULTS, 'shortcuts': DEFAULT_SHORTCUTS.copy()}
         try:
             stored = json.loads(self.path.read_text())
             if isinstance(stored, dict):
@@ -30,11 +56,16 @@ class Preferences:
         return ((key == 'language' and value in ('en', 'ko'))
                 or (key in ('animations', 'first_f9', 'reopen_after_macro') and isinstance(value, bool))
                 or (key == 'f9_scope' and isinstance(value, str) and value in F9_SCOPES)
-                or (key == 'size' and isinstance(value, str) and value in SIZES))
+                or (key == 'size' and isinstance(value, str) and value in SIZES)
+                or (key == 'shortcuts' and isinstance(value, dict) and value.keys() == DEFAULT_SHORTCUTS.keys()
+                    and not any(shortcut_error(action, label) for action, label in value.items())
+                    and len(set(value.values())) == len(value)))
 
     def set(self, key, value):
         if not self.valid(key, value):
             raise ValueError('Invalid preference')
+        if key == 'shortcuts':
+            value = value.copy()
         updated = {**self.data, key: value}
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temporary = self.path.with_name('.' + self.path.name + '.tmp')

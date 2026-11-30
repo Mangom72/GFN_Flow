@@ -13,7 +13,8 @@ class VpnPanel:
         self.picker = picker
         Gtk = picker.Gtk
         self.windows = sys.platform == 'win32'
-        self.catalog = {'active': LEGACY, 'profiles': [LEGACY], 'benchmark_id': None} if picker.preview else None
+        self.catalog = {'active': LEGACY, 'profiles': [LEGACY], 'benchmark_id': None,
+                        'boot_auto': False, 'boot_compare': False} if picker.preview else None
         self.profile_pending = False
         self.profile_error = ''
         self.chooser = None
@@ -85,6 +86,35 @@ class VpnPanel:
         self.root.pack_start(actions, False, False, 0)
         self.profile_status = picker.label('', 'muted', localize=False)
         self.root.pack_start(self.profile_status, False, False, 0)
+        boot_row = Gtk.Box(spacing=12)
+        boot_label = picker.label('Connect VPN after restart')
+        self.boot_auto = Gtk.Switch()
+        self.boot_auto.set_valign(Gtk.Align.CENTER)
+        boot_label.set_mnemonic_widget(self.boot_auto)
+        picker.localizer.bind(self.boot_auto, 'accessible-name', 'Connect VPN after restart')
+        boot_row.pack_start(boot_label, True, True, 0)
+        boot_row.pack_end(self.boot_auto, False, False, 0)
+        self.root.pack_start(boot_row, False, False, 0)
+        self.boot_help = picker.label('', 'muted', localize=False)
+        self.root.pack_start(self.boot_help, False, False, 0)
+        self.boot_handler = self.boot_auto.connect('notify::active', self.change_boot_auto)
+        self.compare_group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.compare_group.set_margin_start(16)
+        compare_row = Gtk.Box(spacing=12)
+        compare_label = picker.label('Compare VPN servers at startup')
+        self.boot_compare = Gtk.Switch()
+        self.boot_compare.set_valign(Gtk.Align.CENTER)
+        compare_label.set_mnemonic_widget(self.boot_compare)
+        picker.localizer.bind(self.boot_compare, 'accessible-name', 'Compare VPN servers at startup')
+        compare_row.pack_start(compare_label, True, True, 0)
+        compare_row.pack_end(self.boot_compare, False, False, 0)
+        self.compare_group.pack_start(compare_row, False, False, 0)
+        self.compare_help = picker.label('', 'muted', localize=False)
+        self.compare_group.pack_start(self.compare_help, False, False, 0)
+        self.compare_group.show_all()
+        self.compare_group.set_no_show_all(True)
+        self.root.pack_start(self.compare_group, False, False, 0)
+        self.compare_handler = self.boot_compare.connect('notify::active', self.change_boot_compare)
         self.guide_url = ''
         self.guide = picker.button('Get a WireGuard file', lambda: webbrowser.open(self.guide_url))
         self.guide.get_style_context().add_class('flat')
@@ -94,6 +124,12 @@ class VpnPanel:
 
     def selection(self):
         return {'provider': self.provider.get_active_id(), 'country': self.country.get_active_id()}
+
+    def change_boot_auto(self, widget, _):
+        self.request_profile(b'a', {'enabled': widget.get_active()})
+
+    def change_boot_compare(self, widget, _):
+        self.request_profile(b'a', {'compare': widget.get_active()})
 
     def profile_changed(self, *_):
         self.profile_error = ''
@@ -137,7 +173,7 @@ class VpnPanel:
                 self.provider.set_active_id(event['active'][0])
                 self.country.set_active_id(event['active'][1])
             self.catalog = event
-            if op != b'p' and not self.picker.vpn_testing:
+            if op in (b'i', b'u') and not self.picker.vpn_testing:
                 self.picker.vpn_test_state = {}
         elif op == b'p':
             self.catalog = None
@@ -197,6 +233,33 @@ class VpnPanel:
         self.country.set_saved({country for provider, country in profiles if provider == selected[0]})
         self.import_button.set_sensitive(available and not (connected and selected == active))
         self.use_button.set_sensitive(available and not connected and selected in profiles and selected != active)
+        supports_boot = self.catalog is not None and 'boot_auto' in self.catalog
+        boot_enabled = bool(supports_boot and self.catalog['boot_auto'])
+        if not self.profile_pending:
+            with self.boot_auto.handler_block(self.boot_handler):
+                self.boot_auto.set_active(boot_enabled)
+        self.boot_auto.set_sensitive(available and supports_boot and (active in profiles or boot_enabled))
+        if self.catalog and not supports_boot:
+            hint = 'Update the VPN service to enable auto-connect.'
+        elif self.catalog and active not in profiles:
+            hint = 'Select a VPN profile first.'
+        else:
+            hint = 'Uses the selected profile when Windows starts, even if GFN Flow is closed.'
+        self.boot_help.set_text(picker.tr(hint))
+        supports_compare = bool(self.catalog and 'boot_compare' in self.catalog)
+        compatible = active == LEGACY and active in profiles
+        self.compare_group.set_visible(boot_enabled)
+        self.boot_compare.set_sensitive(available and boot_enabled and supports_compare and compatible)
+        if not self.profile_pending:
+            with self.boot_compare.handler_block(self.compare_handler):
+                self.boot_compare.set_active(bool(supports_compare and compatible and self.catalog['boot_compare']))
+        if not supports_compare:
+            compare_hint = 'Update the VPN service to use startup comparison.'
+        elif not compatible:
+            compare_hint = 'Startup comparison is available for NordVPN Japan.'
+        else:
+            compare_hint = 'Connects to the best VPN server, or keeps the current server if testing fails.'
+        self.compare_help.set_text(picker.tr(compare_hint))
         self.guide_url = PROVIDERS.get(selected[0], ('', ''))[1]
         self.guide.set_visible(bool(self.guide_url))
         lines = []
@@ -234,8 +297,10 @@ class VpnPanel:
         self.action.set_tooltip_text(picker.tr(title))
         self.action.get_accessible().set_name(picker.tr(title))
         self.action.set_sensitive(running or not picker.busy)
-        report = picker.vpn_report if benchmark and (not self.windows or
-            picker.vpn_report.get('profile_revision') == self.catalog['benchmark_id']) else {}
+        report = picker.vpn_report if benchmark else {}
+        if benchmark and self.windows:
+            from windows_vpn_broker import latest_profile_report
+            report = latest_profile_report(self.catalog, report)
         if state.get('error'):
             text = picker.tr(state['error'])
         elif running:

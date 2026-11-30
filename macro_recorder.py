@@ -62,10 +62,11 @@ class RecordingLimit(RuntimeError):
 
 
 class Timeline:
-    def __init__(self, start, capacity=1000):
+    def __init__(self, start, capacity=1000, reserved_keys=RESERVED_KEYS):
         self.steps = []
         self.last = start
         self.capacity = capacity
+        self.reserved_keys = reserved_keys
         self.names = {code: name for name, code in key_definitions().items() if name != 'MAX'}
         self.held = Counter()
         self.devices = set()
@@ -81,7 +82,7 @@ class Timeline:
         self.last = max(self.last, stamp)
 
     def key(self, code, value, stamp, device='keyboard', point=None):
-        if code in RESERVED_KEYS or value not in (0, 1):
+        if code in self.reserved_keys or value not in (0, 1):
             return
         mouse = 272 <= code <= 279
         if not mouse and code not in self.names:
@@ -224,9 +225,10 @@ if sys.platform == 'win32':
 
 class Recorder:
     def __init__(self, verify, point, done, progress=lambda *_: None,
-                 keyboard=True, mouse=True, capacity=1000, source=InputDevices):
+                 keyboard=True, mouse=True, capacity=1000, source=InputDevices, reserved_keys=RESERVED_KEYS):
         self.verify, self.point, self.done, self.progress = verify, point, done, progress
         self.keyboard, self.mouse, self.capacity, self.source = keyboard, mouse, capacity, source
+        self.reserved_keys = reserved_keys
         self.stop = threading.Event()
         self.discard = False
         self.thread = None
@@ -237,7 +239,7 @@ class Recorder:
 
     def run(self):
         source = None
-        timeline = Timeline(time.monotonic(), self.capacity)
+        timeline = Timeline(time.monotonic(), self.capacity, self.reserved_keys)
         started = timeline.last
         reason = 'Recording stopped.'
         published = last_move = timeline.last

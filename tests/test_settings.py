@@ -11,7 +11,7 @@ from auto_macro import Picker
 from detection import login
 from macro_library import MacroLibrary, new_macro
 from macro_manager import Manager
-from preferences import DEFAULTS, Preferences
+from preferences import DEFAULTS, DEFAULT_SHORTCUTS, Preferences
 from ui_input_scroll import protect_inputs
 from ui_motion import Motion
 
@@ -75,6 +75,35 @@ class SettingsUiTests(unittest.TestCase):
         event = Gdk.Event.new(Gdk.EventType.SCROLL)
         event.direction = Gdk.ScrollDirection.DOWN
         return widget.emit('scroll-event', event)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows shortcut editor')
+    def test_shortcut_capture_validates_saves_and_updates_hints(self):
+        from gi.repository import Gdk
+        editor = self.picker.settings_page.shortcuts
+
+        def press(keyval, state=0):
+            event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+            event.keyval, event.state = keyval, state
+            self.assertTrue(self.picker.settings_key(self.picker.window, event))
+
+        editor.buttons['picker'].clicked()
+        press(Gdk.KEY_F10)
+        self.assertIn('different shortcut', editor.notice.get_text())
+        self.assertEqual(self.picker.shortcut_name('picker'), 'F9')
+        press(Gdk.KEY_F12)
+        self.assertIn('reserves F12', editor.notice.get_text())
+        press(Gdk.KEY_F6, Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)
+        self.assertEqual(editor.buttons['picker'].get_label(), 'Ctrl+Shift+F6')
+        self.assertEqual(Preferences(self.picker.preferences.path).data['shortcuts']['picker'], 'Ctrl+Shift+F6')
+        self.assertEqual(self.picker.tr('Press F9 to stop playback.'), 'Press Ctrl+Shift+F6 to stop playback.')
+        self.picker.settings_page.language.set_active_id('ko')
+        self.assertIn('Ctrl+Shift+F6', self.picker.tr('F9 cancels calibration.'))
+        editor.buttons['vpn'].clicked()
+        press(Gdk.KEY_Escape)
+        self.assertEqual(editor.buttons['vpn'].get_label(), 'F10')
+        self.assertEqual(self.picker.stack.get_visible_child_name(), 'settings')
+        editor.save(DEFAULT_SHORTCUTS)
+        self.assertEqual(self.picker.shortcut_name('picker'), 'F9')
 
     def test_language_changes_live_without_changing_draft_or_technical_values(self):
         field = self.manager.fields['name']
@@ -169,6 +198,25 @@ class SettingsUiTests(unittest.TestCase):
         self.assertIsNone(menu.rows.get_selected_row())
         menu.search.emit('activate')
         self.assertEqual(menu.get_active_id(), 'SG')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows VPN boot settings')
+    def test_startup_comparison_depends_on_auto_connect_and_supported_profile(self):
+        panel = self.picker.settings_page.vpn
+        info = {'active': ['nord', 'JP'], 'profiles': [['nord', 'JP'], ['proton', 'JP']],
+                'benchmark_id': None, 'boot_auto': False, 'boot_compare': False}
+        panel.profile_done(b'p', info, '')
+        self.assertFalse(panel.compare_group.get_visible())
+        panel.profile_done(b'a', {**info, 'boot_auto': True}, '')
+        self.assertTrue(panel.compare_group.get_visible())
+        self.assertTrue(panel.boot_compare.get_sensitive())
+        with patch.object(panel, 'request_profile') as request:
+            panel.boot_compare.set_active(True)
+            request.assert_called_once_with(b'a', {'compare': True})
+        panel.profile_done(b'u', {**info, 'active': ['proton', 'JP'],
+                                  'boot_auto': True, 'boot_compare': True}, '')
+        self.assertTrue(panel.compare_group.get_visible())
+        self.assertFalse(panel.boot_compare.get_sensitive())
+        self.assertFalse(panel.boot_compare.get_active())
 
     def test_failed_scan_identifies_saved_results_and_translates_their_timestamp(self):
         from ui_qa import vpn_fixture

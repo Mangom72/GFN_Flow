@@ -19,6 +19,7 @@ TEXT_FILES = (
     'docs/README.en.md', 'docs/INSTALL.md', 'docs/INSTALL.en.md',
 )
 README_IMAGES = ('editor.png', 'studio.png', 'accounts.png', 'vpn.png', 'tabs.gif')
+BRAND_IMAGES = ('gfn-flow.png', 'gfn-flow.ico')
 PRIVATE = re.compile(r'(?i)(?:[A-Z]:[\\/]Users[\\/]|/home' r'/[^$%/{]|'
                      r'-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|'
                      r'^\s*(?:PrivateKey|PresharedKey)\s*=\s*[A-Za-z0-9+/]{43}=|'
@@ -47,6 +48,9 @@ def build(stage, archive):
     images.mkdir()
     for name in README_IMAGES:
         (images / name).write_bytes((ROOT / 'docs/images' / name).read_bytes())
+    for name in BRAND_IMAGES:
+        relative = Path('assets') / name
+        (stage / relative).write_bytes((ROOT / relative).read_bytes())
     font_dir = stage / 'assets/fonts'
     font_dir.mkdir()
     for name in ('PretendardVariable.ttf', 'Pretendard-OFL.txt'):

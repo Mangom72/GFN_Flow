@@ -2,9 +2,11 @@
 """Native F9 macro picker and session watcher with scoped popup input."""
 import argparse
 from contextlib import nullcontext, suppress
+from functools import partial
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import signal
 import subprocess
@@ -18,13 +20,15 @@ from macro_engine import MacroRunner, Cancelled
 from ui_theme import CSS, TOKENS, category_markup, macro_markup
 from ui_motion import Motion
 from ui_popup import place_popup
-from preferences import Preferences, SIZES
+from preferences import DEFAULT_SHORTCUTS, Preferences, SIZES, shortcut_chord
 from ui_localization import Localizer, KO
 from ui_input_scroll import protect_inputs
 from input_activity import owner_identity
 
 ROOT = Path(__file__).resolve().parent
+APP_ICON = ROOT / 'assets' / 'gfn-flow.png'
 WINDOWS = sys.platform == 'win32'
+SHORTCUT_HINT = re.compile(r'(?<![A-Za-z0-9])F(?:12|10|9)(?![0-9])')
 if WINDOWS:
     from windows_host import RUNTIME, STATE
 else:
@@ -81,7 +85,7 @@ class Picker:
             configure_fonts(ROOT)
         import gi
         gi.require_version('Gtk', '3.0')
-        from gi.repository import Gtk, GLib
+        from gi.repository import GdkPixbuf, Gtk, GLib
         if WINDOWS:
             from windows_host import Layer as GtkLayerShell
             Gtk.Settings.get_default().set_property('gtk-theme-name', 'Adwaita')
@@ -90,6 +94,9 @@ class Picker:
             gi.require_version('GtkLayerShell', '0.1')
             from gi.repository import GtkLayerShell
         self.Gtk, self.GLib, self.Layer = Gtk, GLib, GtkLayerShell
+        with suppress(GLib.Error):
+            icon = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(APP_ICON), 64, 64, True)
+            Gtk.Window.set_default_icon(icon)
         self.preview = preview
         self.motion = Motion(Gtk, enabled=not preview)
         self.popup_screen = None
@@ -109,7 +116,7 @@ class Picker:
             library = MacroLibrary(Path(self.preview_directory.name) / 'library.json', self.profiles)
         self.library = library or MacroLibrary(profiles=self.profiles)
         self.preferences = Preferences(self.library.path.with_name('settings.json'))
-        self.localizer = Localizer(self.preferences.data['language'])
+        self.localizer = Localizer(self.preferences.data['language'], self.format_shortcut_hints)
         self.motion.enabled = not preview and self.preferences.data['animations']
         self.library_height = 600
         if not preview:
@@ -131,6 +138,8 @@ class Picker:
         self.recorder = None
         self.recording_widget = None
         self.playback_widget = None
+        self.calibration_widget = None
+        self.calibration_error = ''
         self.record_manager = None
         self.record_review = None
         self.record_stopped_at = float('-inf')
@@ -145,6 +154,7 @@ class Picker:
         self.detected_windows = ()
         self.game = None
         self.busy = False
+        self.utility_running = False
         from visual_integration import VisualIntegration
         self.visual = VisualIntegration(self)
         self.message = 'Open a GFN game to run its macros, or open the library to create one.'
@@ -213,18 +223,19 @@ class Picker:
                 from windows_tools import configure_calibration
                 configure_calibration()
                 self.hotkeys = Hotkeys(self, {
-                    0x78: lambda: self.open(auto=True),
-                    0x79: lambda: self.vpn_action(global_shortcut=True),
-                    (0x3, 0x20): lambda: self.windows_calibrate_point(),
+                    'picker': lambda: self.open(auto=True),
+                    'vpn': self.vpn_action,
+                    'hotspot': lambda: self.hotspot_action(True),
+                    'calibrate': lambda: self.windows_calibrate_point(),
                 })
                 GLib.timeout_add(500, self.windows_tools_tick)
                 self.tray = Gtk.StatusIcon.new_from_icon_name('input-gaming-symbolic')
-                self.tray.set_tooltip_text('Macro Studio · F9')
+                self.tray.set_tooltip_text(f'Macro Studio · {self.shortcut_name("picker")}')
                 self.tray.connect('activate', lambda *_: self.toggle())
                 self.tray.connect('popup-menu', self.tray_menu)
                 self.window.connect('focus-out-event', self.windows_focus_out)
                 print(f'Macro Studio ready. Registered {len(self.hotkeys.bound)}/3 hotkeys.', flush=True)
-                print(f'Focused-game F12 listener: {self.hotkeys.hotspot_hook}.', flush=True)
+                print(f'Focused-game hotspot listener: {self.hotkeys.hotspot_hook}.', flush=True)
             else:
                 from widget_controls import GamepadInput
             self.gamepad = GamepadInput(self)
@@ -259,6 +270,8 @@ class Picker:
             self.playback_widget.hide()
         if self.recording_widget:
             self.recording_widget.hide()
+        if self.calibration_widget:
+            self.calibration_widget.hide()
         if self.recorder:
             self.recorder.stop.set()
         self.cancel_vpn_search()
@@ -283,7 +296,7 @@ class Picker:
         self.publish_playback()
         if self.playback_widget:
             self.playback_widget.set_progress(step, total, repeat, repeats, action)
-        self.message = f'{self.playback["name"]}: action {step}/{total}, repeat {repeat}/{repeats}. F9 stops playback.'
+        self.message = f'{self.playback["name"]}: action {step}/{total}, repeat {repeat}/{repeats}. ' + self.tr('F9 stops playback.')
         if self.manager:
             self.manager.say(self.message)
         return False
@@ -484,6 +497,8 @@ class Picker:
         return True
 
     def hide(self):
+        if self.settings_page:
+            self.settings_page.shortcuts.cancel()
         self.dismiss_restart_confirmation()
         self.dismiss_login_choice()
         self.window.hide()
@@ -501,6 +516,31 @@ class Picker:
 
     def tr(self, source):
         return self.localizer.text(source)
+
+    def shortcut_name(self, action):
+        hotkeys = getattr(self, 'hotkeys', None)
+        bindings = (hotkeys.shortcuts if hotkeys else self.preferences.data['shortcuts']) if WINDOWS else DEFAULT_SHORTCUTS
+        return bindings[action]
+
+    def format_shortcut_hints(self, text):
+        if not WINDOWS or not SHORTCUT_HINT.search(text):
+            return text
+        labels = {default: self.shortcut_name(action) for action, default in DEFAULT_SHORTCUTS.items()}
+        return SHORTCUT_HINT.sub(lambda match: labels[match.group()], text)
+
+    def change_shortcuts(self, shortcuts):
+        hotkeys = getattr(self, 'hotkeys', None)
+        if hotkeys:
+            hotkeys.change(shortcuts)
+        elif self.preview:
+            self.preferences.set('shortcuts', shortcuts)
+        else:
+            raise ValueError('The shortcut listener is unavailable.')
+        self.localizer.set_language(self.preferences.data['language'])
+        self.update_tool_controls()
+        self.update_status_button()
+        if getattr(self, 'tray', None):
+            self.tray.set_tooltip_text(f'Macro Studio · {self.shortcut_name("picker")}')
 
     def prepare_ui(self, root=None):
         root = root or self.window
@@ -544,6 +584,8 @@ class Picker:
             self.dismiss_login_choice(restore=True)
             return True
         control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        if page == 'settings' and self.settings_page.shortcuts.key(event):
+            return True
         if page == 'settings' and key == 'Escape':
             vpn = self.settings_page.vpn
             if vpn.windows and vpn.country.menu.get_visible():
@@ -640,7 +682,7 @@ class Picker:
             self.Gtk.main_do_event(event)
 
     def outside_click(self, x, y, surface=None):
-        if not self.window.get_visible() or self.busy:
+        if not self.window.get_visible() or (self.busy and not self.utility_running):
             return False
         if self.last_popup_press:
             stamp, point = self.last_popup_press
@@ -707,6 +749,10 @@ class Picker:
             if auto and self.runner:
                 self.runner.cancel.set()
             return
+        if auto and WINDOWS and not self.preview:
+            from windows_tools import cancel_calibration
+            if cancel_calibration(self):
+                return
         was_visible = self.window.get_visible()
         if auto and self.pending_record and was_visible:
             self.hide()  # F9 returns input to the game; a later F9 starts capture.
@@ -893,7 +939,8 @@ class Picker:
         title = ('Disconnect VPN' if vpn is True else 'Checking VPN status…' if vpn is None
                  else 'Connect VPN' if WINDOWS else 'Connect Japan VPN')
         button.get_accessible().set_name(self.tr(title))
-        button.set_tooltip_text(self.tr(title) + ' · F10' if vpn is not None else self.tr('VPN status unavailable. Waiting for a fresh status check.'))
+        button.set_tooltip_text(self.tr(title) + ' · ' + self.shortcut_name('vpn') if vpn is not None
+                                else self.tr('VPN status unavailable. Waiting for a fresh status check.'))
         button.set_sensitive(vpn is not None and not self.busy and not self.vpn_testing and not self.pending_record)
         style = button.get_style_context()
         (style.add_class if vpn else style.remove_class)('tool-active')
@@ -1003,7 +1050,7 @@ class Picker:
         popup.show_all()
         cancel.grab_focus()
 
-    def vpn_action(self, global_shortcut=False):
+    def vpn_action(self):
         if self.pending_record or self.busy or self.vpn_testing:
             return
         connected = self.tool_status['vpn']
@@ -1012,7 +1059,7 @@ class Picker:
             def work():
                 if not toggle_vpn():
                     raise ValueError('Another VPN or macro action is running.')
-            self.launch(work, 'VPN action completed', reopen_on_success=not global_shortcut)
+            self.launch(work, 'VPN action completed', keep_open=True)
             return
         if connected is None:
             self.refresh_tool_status()
@@ -1029,15 +1076,27 @@ class Picker:
         return True
 
     def windows_calibrate_point(self):
-        from windows_tools import capture_calibration, calibration_status
-        if calibration_status(self) and not self.busy:
+        from windows_tools import calibration_progress, capture_calibration
+        if not self.busy and calibration_progress():
             capture_calibration(self)
+
+    def calibrate_action(self):
+        if WINDOWS:
+            from windows_tools import start_calibration
+            if not self.game:
+                return
+            game = self.game[0]
+            self.calibration_error = ''
+            self.launch(lambda: start_calibration(game), 'Calibration started', reopen_on_success=False)
+        else:
+            self.run_command([str(Path.home() / '.local/bin/gfn-login'), 'calibrate'],
+                             'Calibration started', target=True)
 
     def hotspot_action(self, focused_only=False):
         if focused_only and not login.GFN_APP_CLASSES.search(login.active_window().window_class):
             return False
         from windows_tools import toggle_hotspot
-        self.launch(toggle_hotspot, 'Mobile Hotspot toggled.', reopen_on_success=False)
+        self.launch(toggle_hotspot, 'Mobile Hotspot toggled.', keep_open=True)
         return False
 
     def start_vpn_search(self):
@@ -1239,8 +1298,7 @@ class Picker:
             vpn=self.button('VPN', self.vpn_action),
             afk=self.button('Toggle anti-AFK', lambda: self.run_command(
                 [str(Path.home() / '.local/bin/gfn-anti-afk'), 'toggle'], 'Anti-AFK toggled')),
-            calibrate=self.button('Calibrate login', lambda: self.run_command(
-                [str(Path.home() / '.local/bin/gfn-login'), 'calibrate'], 'Calibration started', target=True), bool(matching)),
+            calibrate=self.button('Calibrate login', self.calibrate_action, bool(matching)),
             restart=self.button('Force restart GeForce NOW', self.request_gfn_restart))
         self.tool_buttons['restart'].get_style_context().add_class('danger')
         from ui_vpn_hover import VpnHover
@@ -1249,10 +1307,7 @@ class Picker:
             tools.pack_start(button, False, False, 0)
         self.status_button = self.help_button('Status and shortcuts', lambda: self.message +
             '\n\nF9 · open / stop\nF10 · VPN on / off\n↑ ↓ · select   Enter · run   Esc · back\nTab · next control   Ctrl+L · Library\nGuide · open   D-pad · navigate   A · select   B · back\nLB / RB · previous / next control\nF9 behavior can be changed in Settings.')
-        self.status_button.set_tooltip_text(self.message + '\nStatus and shortcuts')
-        if self.message.startswith(('Action stopped:', 'Detection unavailable:')):
-            self.status_button.get_style_context().add_class('danger')
-            self.status_button.set_image(Gtk.Image.new_from_icon_name('dialog-warning-symbolic', Gtk.IconSize.BUTTON))
+        self.update_status_button()
         tools.pack_end(self.status_button, False, False, 0)
         footer.pack_start(tools, False, False, 0)
         self.update_tool_controls()
@@ -1295,10 +1350,17 @@ class Picker:
         self.verify_target(game)
         if self.playback_widget:
             self.playback_widget.hide()
+        options = {}
+        if WINDOWS:
+            from windows_host import CALIBRATION_CHORD
+            from windows_recording import InputDevices
+            ignored = {shortcut_chord(self.shortcut_name(action)) for action in DEFAULT_SHORTCUTS}
+            options = dict(source=partial(InputDevices, ignored_chords=ignored | {CALIBRATION_CHORD}),
+                           reserved_keys=frozenset())
         self.recorder = Recorder(verify, lambda window: manager.record_point(window, request),
                                  lambda steps, reason: self.GLib.idle_add(self.recorded, steps, reason),
                                  lambda count, elapsed, hint: self.GLib.idle_add(self.record_progress, count, elapsed, hint),
-                                 keyboard=request['keyboard'], mouse=request['mouse'], capacity=request['capacity'])
+                                 keyboard=request['keyboard'], mouse=request['mouse'], capacity=request['capacity'], **options)
         self.record_manager = manager
         self.pending_record = None
         self.busy = True
@@ -1358,15 +1420,32 @@ class Picker:
             raise login.LoginError('Selected window is no longer a GFN game.')
         return active
 
-    def launch(self, work, success, *, reopen_on_success=True):
+    def update_status_button(self):
+        if not hasattr(self, 'status_button'):
+            return
+        warning = self.message.startswith(('Action stopped:', 'Detection unavailable:'))
+        style = self.status_button.get_style_context()
+        (style.add_class if warning else style.remove_class)('danger')
+        icon = 'dialog-warning-symbolic' if warning else 'dialog-information-symbolic'
+        image = self.status_button.get_image()
+        if isinstance(image, self.Gtk.Image):
+            image.set_from_icon_name(icon, self.Gtk.IconSize.BUTTON)
+        elif warning:
+            self.status_button.set_image(self.Gtk.Image.new_from_icon_name(icon, self.Gtk.IconSize.BUTTON))
+        self.status_button.set_tooltip_text(self.tr(self.message) + '\n' + self.tr('Status and shortcuts'))
+
+    def launch(self, work, success, *, reopen_on_success=True, keep_open=False):
         if self.busy or self.preview or self.vpn_testing or self.visual.active:
             return
         self.busy = True
-        # Hide the entire surface so it cannot intercept scripted mouse clicks.
-        self.Layer.set_keyboard_mode(self.window, self.Layer.KeyboardMode.NONE)
-        self.hide()
-        # Release layer keyboard focus before starting injected input.
-        self.window.get_display().sync()
+        self.utility_running = keep_open
+        if keep_open:
+            self.update_tool_controls()
+        else:
+            # Release the surface before any game input or focus-sensitive work.
+            self.Layer.set_keyboard_mode(self.window, self.Layer.KeyboardMode.NONE)
+            self.hide()
+            self.window.get_display().sync()
         def worker():
             reopen = reopen_on_success
             outcome = 'completed'
@@ -1398,6 +1477,16 @@ class Picker:
             self.finished(f'Action stopped: {exc}', outcome='failed')
 
     def finished(self, message, reopen=True, outcome='completed'):
+        if self.utility_running:
+            self.utility_running = self.busy = False
+            self.message = message
+            if self.window.get_visible():
+                self.update_tool_controls()
+                self.update_status_button()
+                self.refresh_tool_status()
+                if self.manager and self.stack.get_visible_child_name() == 'manager':
+                    self.manager.say(message, error=outcome != 'completed')
+            return False
         if self.playback_widget and self.runner is not None and self.playback.get('running'):
             try:
                 self.playback_widget.finish(outcome, self.runner.completed)
@@ -1506,8 +1595,9 @@ class Picker:
                 return
             from tool_status import vpn_lock
             with vpn_lock() if vpn else nullcontext():
-                subprocess.run(argv, check=True, timeout=120)
-        self.launch(work, success)
+                command = [*argv, '--window-address', active.address] if vpn and idle else argv
+                subprocess.run(command, check=True, timeout=120)
+        self.launch(work, success, reopen_on_success=not target, keep_open=not target)
 
 
 def main():

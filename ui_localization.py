@@ -6,17 +6,21 @@ KO = json.loads(Path(__file__).with_name('ui_ko.json').read_text(encoding='utf-8
 
 
 class Localizer:
-    def __init__(self, language='en'):
+    def __init__(self, language='en', format_shortcuts=None):
         self.language = language
+        self.format_shortcuts = format_shortcuts
         # GTK can retain a C widget after its Python wrapper loses references.
         # Keep translated wrappers alive until their explicit destroy signal.
         self.bindings = {}
         self.drawings = set()
 
     def text(self, source):
-        if self.language != 'ko':
-            return source
-        return KO.get(source, '\n'.join(KO.get(line, line) for line in source.split('\n')))
+        lines = source.split('\n')
+        translated = (KO.get(source, '\n'.join(KO.get(line, line) for line in lines))
+                      if self.language == 'ko' else source)
+        if self.format_shortcuts and (source in KO or any(line in KO for line in lines)):
+            return self.format_shortcuts(translated)
+        return translated
 
     def bind(self, widget, prop, source):
         self.track(widget)
@@ -67,6 +71,9 @@ class Localizer:
             properties.append('placeholder-text')
         for prop in properties:
             value = widget.get_property(prop)
+            bound = self.bindings.get(widget, {}).get(prop)
+            if bound is not None and value == self.text(bound):
+                continue
             if isinstance(value, str) and (value in KO or any(line in KO for line in value.split('\n'))):
                 self.bind(widget, prop, value)
         accessible = widget.get_accessible().get_name()

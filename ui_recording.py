@@ -72,7 +72,8 @@ class RecordingWidget:
         stop = Gtk.Image.new_from_icon_name('media-playback-stop-symbolic', Gtk.IconSize.MENU)
         stop.set_pixel_size(10)
         shortcut.pack_start(stop, False, False, 0)
-        shortcut.pack_start(Gtk.Label(label='F9'), False, False, 0)
+        self.stop_key = Gtk.Label()
+        shortcut.pack_start(self.stop_key, False, False, 0)
         row.pack_start(shortcut, False, False, 0)
         surface = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=TOKENS['space_xs'])
         self.surface = surface
@@ -125,6 +126,7 @@ class RecordingWidget:
 
     def render(self):
         self.clock.set_text(elapsed_text(self.seconds))
+        self.stop_key.set_text(self.picker.shortcut_name('picker'))
         source = '{count} action' if self.actions == 1 else '{count} actions'
         self.count.set_text(self.picker.tr(source).format(count=self.actions))
         description = self.picker.tr('{elapsed} elapsed, {count} actions. Press F9 to stop recording.').format(

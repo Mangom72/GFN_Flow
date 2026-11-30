@@ -9,7 +9,7 @@ bin_dir="$HOME/.local/bin"
 python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("GtkLayerShell", "0.1"); from gi.repository import Gtk, GtkLayerShell'
 install -d "$app_dir/assets/fonts" "$app_dir/login" "$unit_dir" "$bin_dir"
 install -m 644 "$source_dir"/*.py "$source_dir"/ui_tokens.json "$source_dir"/ui_ko.json "$app_dir/"
-install -m 644 "$source_dir"/assets/filter.svg "$app_dir/assets/"
+install -m 644 "$source_dir"/assets/filter.svg "$source_dir"/assets/gfn-flow.png "$app_dir/assets/"
 install -m 644 "$source_dir"/login/gfn_login.py "$app_dir/login/"
 install -m 644 "$source_dir"/popup_click.lua "$source_dir"/LICENSE "$source_dir"/THIRD_PARTY_NOTICES.md "$app_dir/"
 for font in PretendardVariable.ttf Pretendard-OFL.txt; do
