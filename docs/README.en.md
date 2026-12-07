@@ -1,8 +1,9 @@
+<p align="center"><img src="../assets/gfn-flow.png" alt="" width="96" height="96"></p>
 <h1 align="center">GFN Flow</h1>
 
 <p align="center">
-  <strong>One key for the macros you use in each game.</strong><br>
-  A GeForce NOW desktop utility for Windows and Linux with Hyprland
+  <strong>Per-game macros and logins, one key away.</strong><br>
+  A GeForce NOW desktop utility for Windows and Linux
 </p>
 
 <p align="center">
@@ -15,62 +16,131 @@
   <a href="https://github.com/Mangom72/GFN_Flow/releases/latest"><strong>Download</strong></a>
   · <a href="INSTALL.en.md">Install</a>
   · <a href="#quick-start">Quick start</a>
+  · <a href="#troubleshooting">Troubleshooting</a>
   · <a href="../README.md">한국어</a>
 </p>
 
 <p align="center">
-  <img src="images/editor.png" alt="The Macro Studio action editor showing a key press and a wait" width="860">
+  <img src="images/studio.png" alt="The Macro Studio library with login and normal macros grouped by game" width="860">
 </p>
 
-<p align="center"><sub>Actual app screens with sample data. A fresh install has no saved games, accounts, or macros.</sub></p>
+<p align="center"><sub>Actual app screens with sample data. The screenshots use the Korean interface; English is available in Settings. A fresh install has no saved games, accounts, or macros.</sub></p>
 
-## What you can do
+Playing through GeForce NOW (GFN) often means repeating the same sign-in and menu steps every session. GFN Flow recognizes the GFN game you are running and shows only the macros you made for it. Record or edit a macro, then press **F9** in the game to run or stop it.
+
+## Features
 
 | Feature | What it does |
 | --- | --- |
-| **Game macros** | Edit or record input sequences and play them back in the matching game. |
-| **First-F9 login** | Run a game's enabled login macro on the first F9 press of a session. |
-| **Multiple accounts** | Reuse one login macro and choose an account only when it has more than one. |
-| **Visual workflows** | Use an image match to decide which action to run next. |
-| **VPN profiles** | Save Windows WireGuard profiles by provider and country, then toggle the active one with F10. |
-| **Game blacklist** | Exclude a detected game, unblock it, or restore it to the library. |
+| **Game macros** | Record or edit key presses, clicks, drags, wheel ticks, and waits; play them back only in the matching game. |
+| **First-F9 login** | The first F9 after a game starts runs that game's login macro once. |
+| **Multiple accounts** | Reuse one login macro with different accounts. An account picker appears only when there are two or more. |
+| **Visual workflows** | When a chosen image appears on the game screen, click it, press a key, or run a macro. |
+| **Anti-AFK** | Moves the mouse slightly at intervals so GFN does not disconnect you for inactivity. |
+| **VPN profiles** | On Windows, save WireGuard profiles by provider and country and toggle the active one with F10. |
+| **Game detection** | Review detected games and send the ones you never want detected to the blacklist. |
 
-Macro Studio has English and Korean interfaces, Pretendard typography, three window sizes, and an option to turn off page animations.
+Hover any ⓘ in Settings for a short explanation of how that option works. The interface comes in English and Korean, in three widget sizes.
+
+## Requirements
+
+- **Windows x64**: the [MSYS2](https://www.msys2.org/) UCRT64 runtime (GTK 3, PyGObject, and others). The install guide lists the packages.
+- **Linux**: Hyprland, GTK 3, `gtk-layer-shell`, `ydotool`, and Secret Service. Recording needs `python-libevdev`.
+- The GeForce NOW app. For VPN profiles on Windows, also install [WireGuard for Windows](https://www.wireguard.com/install/).
+
+## Install
+
+1. Download the ZIP from the [latest release](https://github.com/Mangom72/GFN_Flow/releases/latest) and extract it.
+2. On Windows, install the MSYS2 packages, then run in PowerShell:
+
+   ```powershell
+   .\Install-Windows.ps1 -MsysRoot C:\msys64 -StartOnSignIn
+   ```
+
+3. Open **GFN Flow** from Start.
+
+See the [installation guide](INSTALL.en.md) for Linux, the VPN service, and verifying the download.
 
 ## Quick start
 
-1. Extract the ZIP from [Releases](https://github.com/Mangom72/GFN_Flow/releases/latest) and follow the [installation guide](INSTALL.en.md).
-2. Launch a game in GeForce NOW. Open Macro Studio and create a login or normal macro for that game.
-3. Focus the game and press **F9**. Press F9 again during playback to stop it.
+<img src="images/picker.png" alt="The F9 popup for a detected game, with a Record a macro for this game button under the macro list" width="320" align="right">
 
-> [!TIP]
-> In **Settings → F9 behavior**, choose when F9 can open the picker. Turn off **Run login macro on first F9** to open the list without logging in.
+1. Start a game in GeForce NOW and press **F9**. A popup lists that game's macros.
+2. Select **Record a macro for this game**. A new macro named after the game is created, and a small notice in the top-right corner shows that recording is armed.
+3. Click the game window so it is in front, then press **F9** to start recording. Perform the actions and press **F9** again to finish.
+4. Review the recorded actions in the editor that opens and select **Save macro**.
+5. From now on, press **F9** in the game and choose the macro to run it. Press **F9** during playback to stop.
 
-### Multiple accounts for one game
+A recording lasts up to five minutes or 1,000 actions, and stops if you leave the game window. To add actions by hand, open **Macro Studio → New macro → Actions** and use **Add action**.
 
-Open **Login Credentials**, select the existing login macro, and choose **Add profile**. Profiles share the macro's actions and have separate credentials.
+<br clear="right">
 
-One account runs directly. With two or more, automatic and manual runs both show an account picker. Canceling leaves the first-F9 attempt available.
+## Usage
+
+### When F9 opens the popup
+
+Choose in **Settings → F9 behavior → Open the picker**.
+
+| Option | F9 opens the popup |
+| --- | --- |
+| Always | In any app |
+| When GeForce NOW is running | While the GFN launcher or a game is open, even in the background |
+| When GeForce NOW is focused | Only while a GFN window is selected |
+| When a GFN game is running | While a GFN game is detected, even in the background |
+
+Turn off **Run login macro on first F9** to make F9 always open the list. Turn on **Reopen picker after normal macros** to choose the next macro right after one finishes.
+
+### Login macros and multiple accounts
+
+Use the **Enter saved account** and **Enter saved password** actions for sign-in instead of **Type text**. Account IDs and passwords go to the system credential store, not the macro file.
+
+To add another account for the same game, open the login macro and choose **Settings → Account and password → Manage login accounts → Add profile**. Profiles share the macro's actions and keep separate credentials. With two or more accounts, both the first-F9 login and manual runs ask which account to use.
 
 <p align="center">
   <img src="images/accounts.png" alt="Account picker shown for a login macro with two profiles" width="360">
 </p>
 
-## Optional VPN
+### Visual workflows
 
-On Windows, import a single-server WireGuard configuration from **NordVPN, Proton VPN Free or Plus, Mullvad, or Surfshark**. Open **Settings → VPN**, select a provider and country, import the file, then choose **Use profile**. The country menu accepts local or English names and two-letter codes.
+Create them in Macro Studio's **Visual Workflows** tab. Capture something that appears at unpredictable times, such as a button. When that image is on screen, a step can click it, press a key, or run one of your macros. Otherwise it waits or skips after a timeout. Matching runs locally; screen images are never uploaded.
 
-WireGuard and the GFN Flow VPN service require administrator access for initial installation. F10, profile changes, and the NordVPN Japan comparison run as a regular user afterward. The VPN service changes the GFN routes and leaves the default internet route in place. See [VPN setup](INSTALL.en.md#windows-vpn-optional).
+### Anti-AFK
 
-## Shortcuts
+GFN disconnects after about eight idle minutes. Turn on the anti-AFK button in the F9 popup's toolbar to move the mouse slightly at intervals (every five minutes on Windows). It waits while you are playing. On Windows, **Settings → Anti-AFK → Keep GFN alive in the background** lets it switch to a background GFN window for under a second, then switch back.
 
-| Key | Action |
+### VPN (Windows, optional)
+
+Import a single-server WireGuard `.conf` from **NordVPN, Proton VPN Free or Plus, Mullvad, or Surfshark**. In **Settings → VPN**, choose a provider and country, select **Import .conf**, then **Use profile** to assign it to F10. Only GFN routes use the VPN; the default internet route stays in place.
+
+<details>
+<summary><strong>VPN settings and installation requirements</strong></summary>
+
+<p align="center">
+  <img src="images/vpn.png" alt="VPN provider, country, and active profile settings" width="390">
+</p>
+
+WireGuard and the GFN Flow VPN service need administrator access only for the first installation. Profile changes and F10 then run as a regular user. **Connect VPN after restart** connects the selected profile when Windows starts, before the app opens. See [VPN setup](INSTALL.en.md#windows-vpn-optional). Linux uses the existing NetworkManager-based Japan VPN setup.
+
+</details>
+
+### Game detection and the blacklist
+
+GFN Flow remembers each game it detects so you can choose it for macros. In **Settings → Game detection**, use **Delete detected game** to move a game you never want detected to the blacklist, and restore it from there later. Its macros are kept.
+
+### Shortcuts
+
+| Default key | Action |
 | --- | --- |
-| <kbd>F9</kbd> | Open the picker or stop playback |
-| <kbd>F10</kbd> | Toggle the active VPN |
-| <kbd>F12</kbd> | Toggle Windows Mobile Hotspot while a GeForce NOW window is focused |
-| <kbd>Ctrl</kbd> + <kbd>1</kbd>–<kbd>5</kbd> | Switch Studio tabs |
+| <kbd>F9</kbd> | Open the macro list / start and finish recording / stop playback |
+| <kbd>F10</kbd> | Connect or disconnect the selected VPN |
+| <kbd>F12</kbd> | Toggle Windows Mobile Hotspot while a GFN window is in front |
+| <kbd>Ctrl</kbd> + <kbd>1</kbd>–<kbd>3</kbd> | Switch Studio tabs (Library, History, Visual Workflows) |
+| <kbd>Ctrl</kbd> + <kbd>N</kbd> / <kbd>S</kbd> / <kbd>F</kbd> | New macro / save / search |
 | <kbd>Esc</kbd> | Go back |
+
+On Windows, change F9, F10, and F12 in **Settings → Shortcuts** to any F1–F12 key with optional Ctrl, Alt, or Shift.
+
+Less frequent tools sit in the **⋮ (More tools)** menu of the F9 popup toolbar. **Calibrate login** re-records the login click positions while the game is open (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> records, F9 cancels). **Force restart GeForce NOW…** closes and reopens GFN after a confirmation.
 
 <details>
 <summary><strong>See the Studio tabs in motion</strong></summary>
@@ -79,12 +149,57 @@ WireGuard and the GFN Flow VPN service require administrator access for initial 
   <img src="images/tabs.gif" alt="Studio tab labels and pages animate together as the active tab changes" width="860">
 </p>
 
-Turn off **Page animations** for instant switching. [View the still image](images/studio.png).
+Turn off **Page animations** for instant switching. [View the editor screenshot](images/editor.png).
 
 </details>
 
-## Credentials and exports
+## Privacy and security
 
-Account IDs and passwords are stored in Windows Credential Manager or Linux Secret Service. Additional account profiles are omitted from macro exports. Ordinary text actions are included, so use the saved-credential actions for sign-in.
+- Account IDs and passwords are stored in Windows Credential Manager or Linux Secret Service. A saved password is never shown in the editor again.
+- Macro exports omit account names, extra account profiles, and passwords. **Type text** actions are exported as written, so put sign-in details in the saved-credential actions.
+- The recording notice masks letter keys in its last-action line. Recorded input stays in memory until you save.
+- VPN `.conf` files contain private keys. Do not post them in public repositories or issues.
 
-[MIT license](../LICENSE) · [Third-party notices](../THIRD_PARTY_NOTICES.md) · [Report an issue](https://github.com/Mangom72/GFN_Flow/issues)
+## Troubleshooting
+
+<details>
+<summary><strong>F9 does not open the popup</strong></summary>
+
+Check **Settings → F9 behavior → Open the picker**. With "When a GFN game is running", the popup opens only after a game is detected. If you changed the key on Windows, check **Settings → Shortcuts**. Blacklisted games are not detected.
+</details>
+
+<details>
+<summary><strong>Recording does not start when I press F9</strong></summary>
+
+The macro's game window must be in front. If another window is active, Macro Studio reopens with a hint instead of recording. Click the game window once, then press F9.
+</details>
+
+<details>
+<summary><strong>A login macro clicks in the wrong place</strong></summary>
+
+Positions can shift when the game resolution or window size changes. With the game open, re-record them with **⋮ → Calibrate login**. For your own macros, check the reference resolution under **Advanced settings** in the editor.
+</details>
+
+<details>
+<summary><strong>I cannot switch VPN profiles</strong></summary>
+
+The active profile cannot change while connected. Disconnect with F10 first, then select **Use profile**.
+</details>
+
+If the problem persists, open an [issue](https://github.com/Mangom72/GFN_Flow/issues) with the symptoms, your OS, and the app version. Make sure logs and screenshots show no account details or VPN keys.
+
+## Development
+
+GFN Flow is written in Python 3 with GTK 3 (PyGObject). On Windows, run the tests with the MSYS2 UCRT64 Python:
+
+```powershell
+python -m unittest discover -s tests
+```
+
+Some tests are Linux-only and fail or skip on Windows. Render UI previews with `python ui_qa.py` and README images with `python tools/capture_readme.py`. See the [development notes](../README-development.md) and [UI design notes](../UI_DESIGN.md) for internals.
+
+Bug reports and suggestions are welcome in [issues](https://github.com/Mangom72/GFN_Flow/issues).
+
+## License
+
+Released under the [MIT license](../LICENSE). See [third-party notices](../THIRD_PARTY_NOTICES.md) for bundled fonts and components. GFN Flow is a personal project and is not affiliated with NVIDIA.

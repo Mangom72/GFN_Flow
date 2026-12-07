@@ -18,7 +18,7 @@ TEXT_FILES = (
     'tools/build_release.py', 'tools/fetch_font.py', 'tools/capture_readme.py',
     'docs/README.en.md', 'docs/INSTALL.md', 'docs/INSTALL.en.md',
 )
-README_IMAGES = ('editor.png', 'studio.png', 'accounts.png', 'vpn.png', 'tabs.gif')
+README_IMAGES = ('editor.png', 'studio.png', 'picker.png', 'accounts.png', 'vpn.png', 'tabs.gif')
 BRAND_IMAGES = ('gfn-flow.png', 'gfn-flow.ico')
 PRIVATE = re.compile(r'(?i)(?:[A-Z]:[\\/]Users[\\/]|/home' r'/[^$%/{]|'
                      r'-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|'

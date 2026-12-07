@@ -62,6 +62,7 @@ def render(output):
                 manager.show_library()
                 picker.game = (login.Window('example-game', 'Demo Game', 'GeForceNOW', 0, 0, 1920, 1080), profiles[0])
                 picker.render()
+                screenshot(picker.window, 'picker.png')
                 picker.run_macro(library.macros[0])
                 screenshot(picker.window, 'accounts.png')
                 picker.dismiss_login_choice()
@@ -78,7 +79,7 @@ def render(output):
                 frames, durations = [], []
                 try:
                     manager.show()
-                    for index in (0, 2, 3, 4, 0):
+                    for index in (0, 1, 2, 0):
                         manager.tabs.set_current_page(index)
                         for frame in range(7):
                             settle(32)

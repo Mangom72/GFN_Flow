@@ -51,12 +51,12 @@ Existing `~/.config/auto-macro` libraries and legacy GFN login profiles are read
 ## Run your first macro
 
 1. Open a game in the GeForce NOW app so GFN Flow can detect it. Open the library and use **Add macro** to create a normal or login macro for that game.
-2. Build or record the action sequence and save it. For a login macro, use the saved-account and saved-password actions and register the account in **Login Credentials**. Enable first-F9 login in the editor if you want it to run automatically on that keypress.
+2. Build or record the action sequence and save it. For a login macro, use the saved-account and saved-password actions and enter the account under **Settings → Account and password** in the editor. Enable first-F9 login in the editor if you want it to run automatically on that keypress.
 3. Focus the game and press **F9**. By default, the app attempts the enabled login macro once per game session. Later presses open the picker. Press F9 again during playback to stop it.
 
-In Macro Studio, **Ctrl+1–5** opens Library, History, Visual Workflows, Login Credentials, or Blacklist. **Esc** goes back. Deleting a detected game from **Blacklist** stops detection and keeps its macros. **Unblock and restore** puts the game back immediately. **Remove only** lets detection add it again when the game is next seen.
+In Macro Studio, **Ctrl+1–3** opens Library, History, or Visual Workflows. **Esc** goes back. In **Settings → Game detection**, deleting a detected game moves it to the blacklist, which stops detection and keeps its macros. **Unblock and restore** puts the game back immediately. **Remove only** lets detection add it again when the game is next seen.
 
-For multiple accounts in one game, open **Login Credentials**, select the existing login macro, and choose **Add profile**. F9 and manual runs ask which account to use only when that macro has more than one. The **Page animations** setting controls the studio tab label and page transitions.
+For multiple accounts in one game, open the login macro and choose **Settings → Account and password → Manage login accounts → Add profile**. F9 and manual runs ask which account to use only when that macro has more than one. The **Page animations** setting controls the studio tab label and page transitions.
 
 ## Set F9 behavior
 
@@ -74,7 +74,7 @@ On Windows, go to **Settings → Shortcuts** and select a shortcut to change the
 Turn on **Run login macro on first F9** to attempt the game's enabled login macro once per session while the game is focused. Turn it off to open the picker without logging in. **Reopen picker after normal macros** controls what happens after successful playback. F9 can still close an open picker or stop playback, and the app menu can open it directly.
 
 > [!NOTE]
-> Credentials registered in **Login Credentials** are stored in Windows Credential Manager or Linux Secret Service. Additional account profiles are omitted from exports. Ordinary text actions are included, so use the saved credential actions for account names and passwords.
+> Login credentials are stored in Windows Credential Manager or Linux Secret Service. Additional account profiles are omitted from exports. Ordinary text actions are included, so use the saved credential actions for account names and passwords.
 
 ## VPN on Windows
 

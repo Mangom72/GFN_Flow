@@ -237,8 +237,8 @@ with either F9 or the bar button.
    delete, restore, or queue it using the familiar icon controls. Every icon
    has a tooltip and accessible name.
 
-For another account in the same game, open **Login Credentials**, select the
-game's existing login macro, and use **Add profile**. Give the account a name
+For another account in the same game, open the game's login macro and use
+**Settings → Account and password → Manage login accounts → Add profile**. Give the account a name
 you can recognize in the picker. F9 and manual runs ask which profile to use
 only when that macro has more than one. The profiles share the macro's actions;
 account IDs and passwords stay in the system credential store, and the extra
