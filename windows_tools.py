@@ -13,6 +13,7 @@ from windows_input import GFN_EXE, active_window, all_windows, api, cursor_posit
 
 AFK_INTERVAL = 180
 _afk_due = None
+_afk_started = None
 _watching_vpn = False
 
 
@@ -21,9 +22,9 @@ def afk_active():
 
 
 def run_utility(program, command):
-    global _afk_due
+    global _afk_due, _afk_started
     if (program, command) == ('gfn-anti-afk', 'toggle'):
-        _afk_due = time.monotonic() if _afk_due is None else None
+        _afk_due = _afk_started = time.monotonic() if _afk_due is None else None
     else:
         raise ValueError('This utility is unavailable on Windows.')
 
@@ -158,6 +159,25 @@ def maybe_afk(picker, now):
     picker.GLib.timeout_add(150, restore)
 
 
+def show_afk(picker, window, now, calibrating=False):
+    """Keep the anti-AFK HUD in step with the timer; never cover the popup or another HUD."""
+    widget = getattr(picker, 'afk_widget', None)
+    covered = calibrating or picker.window.get_visible() or any(
+        hud is not None and hud.window.get_visible()
+        for hud in (picker.recording_widget, picker.playback_widget, picker.calibration_widget))
+    if _afk_due is None or covered:
+        if widget:
+            widget.hide()
+        return
+    focused = login.is_gfn_session(window)
+    game = window if focused else next(iter(all_windows(include_minimized=True)), window)
+    if widget is None:
+        from ui_afk import AfkWidget
+        widget = picker.afk_widget = AfkWidget(picker)
+    started = _afk_started if _afk_started is not None else now
+    widget.set_state(game, now - started, _afk_due - now, not focused)
+
+
 def monitor_vpn(picker, window):
     global _watching_vpn
     from tool_status import vpn_lock
@@ -216,9 +236,11 @@ def tick(picker):
     try:
         calibration = calibration_progress()
         window = active_window()
+        now = time.monotonic()
         if not calibration:
-            maybe_afk(picker, time.monotonic())
+            maybe_afk(picker, now)
         show_calibration(picker, window, calibration)
+        show_afk(picker, window, now, bool(calibration))
         if calibration:
             picker.tray.set_tooltip_text(picker.tr('Login calibration {step}/{total}').format(
                 step=calibration[1], total=calibration[2]) + ' · Ctrl+Alt+Space')

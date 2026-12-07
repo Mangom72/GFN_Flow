@@ -139,6 +139,7 @@ class Picker:
         self.recording_widget = None
         self.playback_widget = None
         self.calibration_widget = None
+        self.afk_widget = None
         self.calibration_error = ''
         self.record_manager = None
         self.record_review = None
@@ -272,6 +273,8 @@ class Picker:
             self.recording_widget.hide()
         if self.calibration_widget:
             self.calibration_widget.hide()
+        if self.afk_widget:
+            self.afk_widget.hide()
         if self.recorder:
             self.recorder.stop.set()
         self.cancel_vpn_search()
