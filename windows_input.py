@@ -112,6 +112,57 @@ def move_cursor(x, y):
         raise login.LoginError('Windows rejected the cursor movement.')
 
 
+class LastInput(c.Structure):
+    _fields_ = [('size', w.UINT), ('time', w.DWORD)]
+
+
+get_last_input = api(user, 'GetLastInputInfo', w.BOOL, c.POINTER(LastInput))
+tick_count = api(kernel, 'GetTickCount', w.DWORD)
+attach_input = api(user, 'AttachThreadInput', w.BOOL, w.DWORD, w.DWORD, w.BOOL)
+set_foreground = api(user, 'SetForegroundWindow', w.BOOL, w.HWND)
+bring_to_top = api(user, 'BringWindowToTop', w.BOOL, w.HWND)
+current_thread = api(kernel, 'GetCurrentThreadId', w.DWORD)
+show_window = api(user, 'ShowWindow', w.BOOL, w.HWND, c.c_int)
+SW_SHOWMINNOACTIVE, SW_RESTORE = 7, 9
+
+
+def input_idle_ms():
+    """Milliseconds since the last keyboard/mouse input anywhere in this session."""
+    info = LastInput(c.sizeof(LastInput), 0)
+    if not get_last_input(c.byref(info)):
+        raise OSError('Could not read the last input time.')
+    return (tick_count() - info.time) & 0xffffffff
+
+
+def foreground_hwnd():
+    return foreground() or 0
+
+
+def is_minimized(hwnd):
+    return bool(iconic(hwnd))
+
+
+def bring_to_front(hwnd):
+    """Make hwnd the foreground window from this background process.
+
+    Windows only lets the foreground thread hand over focus, so join its input
+    queue for the call and detach again right after.
+    """
+    current = foreground_hwnd()
+    if current == hwnd:
+        return True
+    ours = current_thread()
+    theirs = get_pid(current, None) if current else 0
+    attached = bool(theirs and theirs != ours and attach_input(ours, theirs, True))
+    try:
+        bring_to_top(hwnd)
+        set_foreground(hwnd)
+    finally:
+        if attached:
+            attach_input(ours, theirs, False)
+    return foreground_hwnd() == hwnd
+
+
 class Keyboard(c.Structure):
     _fields_ = [('vk', w.WORD), ('scan', w.WORD), ('flags', w.DWORD),
                 ('time', w.DWORD), ('extra', c.c_size_t)]

@@ -220,6 +220,7 @@ class WindowsPortTests(unittest.TestCase):
         with (
             patch.object(tools, '_afk_due', 0),
             patch.object(tools, 'macro_input_active', return_value=False),
+            patch.object(tools, 'input_idle_ms', return_value=60000),
             patch.object(login, 'is_gfn_session', return_value=True),
             patch.object(tools, 'active_window', return_value=game),
             patch.object(tools, 'cursor_position', return_value=(960, 540)),
@@ -236,17 +237,20 @@ class WindowsPortTests(unittest.TestCase):
         picker = SimpleNamespace(busy=False, recorder=None, pending_record=None,
                                  visual=SimpleNamespace(active=False))
         other = tools.login.Window('other', 'Other', '', 0, 0, 800, 600)
+        game = tools.login.Window('1a2b.77', 'Demo', 'geforcenow', 0, 0, 0, 0)
         with (
             patch.object(tools, '_afk_due', 0),
             patch.object(tools, 'macro_input_active', return_value=False),
+            patch.object(tools, 'input_idle_ms', return_value=60000),
             patch.object(tools, 'active_window', return_value=other),
-            patch.object(tools, 'all_windows', return_value=[object()]) as windows,
-            patch.object(tools, 'nudge_mouse') as nudge,
+            patch.object(tools, 'all_windows', return_value=[game]) as windows,
+            patch.object(tools, '_brief_nudge') as brief,
         ):
             tools.maybe_afk(picker, 5)
             windows.assert_called_once_with(include_minimized=True)
             self.assertTrue(tools.afk_active())
-            nudge.assert_not_called()
+            brief.assert_called_once_with(picker, game, switch=True)
+            self.assertEqual(tools._afk_due, 5 + tools.AFK_INTERVAL)
 
     def test_relative_mouse_packet_carries_motion(self):
         from windows_input import nudge_mouse

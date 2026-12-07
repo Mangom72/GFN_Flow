@@ -9,11 +9,20 @@ import time
 from detection import login
 from input_activity import macro_input_active
 from windows_host import RUNTIME, STATE, file_lock
-from windows_input import GFN_EXE, active_window, all_windows, api, cursor_position, gfn_process_running, nudge_mouse, user
+from windows_input import (GFN_EXE, SW_RESTORE, SW_SHOWMINNOACTIVE, active_window, all_windows, api,
+                           as_window, bring_to_front, cursor_position, foreground_hwnd, gfn_process_running,
+                           input_idle_ms, is_minimized, move_cursor, nudge_mouse, show_window, user)
 
-AFK_INTERVAL = 180
+# GeForce NOW ends a session after about 8 minutes without input. Nudge every
+# 5 minutes; a skipped nudge retries every 15 seconds inside the 3-minute margin.
+AFK_INTERVAL = 300
+AFK_RETRY = 15
+AFK_PLAYING_MS = 1000   # input this recent while GFN is focused means the user is playing
+AFK_QUIET_MS = 1500     # never switch focus while the user is typing or clicking elsewhere
+AFK_SETTLE_MS = 250     # GFN's stream needs a moment after focus before it takes input
 _afk_due = None
 _afk_started = None
+_afk_switching = False
 _watching_vpn = False
 
 
@@ -129,23 +138,49 @@ def restart_gfn():
         subprocess.Popen([str(GFN_EXE)], cwd=GFN_EXE.parent)
 
 
+def _inside(window, x, y):
+    return window.x+20 < x < window.x+window.width-20 and window.y+20 < y < window.y+window.height-20
+
+
 def maybe_afk(picker, now):
     global _afk_due
-    if _afk_due is None or now < _afk_due:
-        return
-    _afk_due = now + AFK_INTERVAL
-    if (picker.busy or picker.recorder or picker.pending_record or picker.visual.active
-            or macro_input_active()):
+    if _afk_due is None or _afk_switching:
         return
     window = active_window()
-    if not login.is_gfn_session(window):
+    focused = login.is_gfn_session(window)
+    idle = input_idle_ms()
+    if focused and idle < AFK_PLAYING_MS:
+        # The user (or a macro) is already giving GFN input: no nudge needed.
+        _afk_due = max(_afk_due, now + AFK_INTERVAL)
+        return
+    if now < _afk_due:
+        return
+    if (picker.busy or picker.recorder or picker.pending_record or picker.visual.active
+            or macro_input_active()):
+        _afk_due = now + AFK_RETRY
+        return
+    if focused:
+        x, y = cursor_position()
+        if _inside(window, x, y):
+            _afk_due = now + AFK_INTERVAL
+            _nudge_in_place(picker, window)
+            return
+        target = window
+    else:
         # A minimized GFN session is still alive; only stop once GFN is gone.
-        if not all_windows(include_minimized=True):
+        games = all_windows(include_minimized=True)
+        if not games:
             _afk_due = None
+            return
+        target = games[0]
+    if idle < AFK_QUIET_MS:
+        _afk_due = now + AFK_RETRY
         return
-    x, y = cursor_position()
-    if not (window.x+20 < x < window.x+window.width-20 and window.y+20 < y < window.y+window.height-20):
-        return
+    _afk_due = now + AFK_INTERVAL
+    _brief_nudge(picker, target, switch=not focused)
+
+
+def _nudge_in_place(picker, window):
     # Relative SendInput motion reaches GFN as real mouse input, also while a
     # game captures and recenters the pointer. Undo it the same way.
     nudge_mouse(8, 0)
@@ -157,6 +192,64 @@ def maybe_afk(picker, now):
             pass
         return False
     picker.GLib.timeout_add(150, restore)
+
+
+def _brief_nudge(picker, target, switch):
+    """Bring GFN forward for a moment, nudge the pointer inside it, then put
+    focus, pointer and minimized state back exactly as the user left them."""
+    global _afk_switching, _afk_due
+    hwnd = int(target.address.split('.')[0], 16)
+    previous = foreground_hwnd()
+    try:
+        home = cursor_position()
+        minimized = switch and is_minimized(hwnd)
+        if minimized:
+            show_window(hwnd, SW_RESTORE)
+        if switch and not bring_to_front(hwnd):
+            if minimized:
+                show_window(hwnd, SW_SHOWMINNOACTIVE)
+            _afk_due = time.monotonic() + AFK_RETRY
+            return
+    except (OSError, login.LoginError):
+        _afk_due = time.monotonic() + AFK_RETRY
+        return
+    _afk_switching = True
+    state = dict(center=None, nudged=False)
+
+    def finish():
+        global _afk_switching
+        try:
+            if state['nudged'] and foreground_hwnd() == hwnd:
+                nudge_mouse(-8, 0)
+            if state['center'] and cursor_position() == state['center']:
+                move_cursor(*home)
+            # Hand focus back only if the user has not moved on in the meantime.
+            ours = switch and foreground_hwnd() == hwnd
+            if minimized and not is_minimized(hwnd):
+                show_window(hwnd, SW_SHOWMINNOACTIVE)
+            if ours and previous:
+                bring_to_front(previous)
+        except (OSError, login.LoginError):
+            pass
+        finally:
+            _afk_switching = False
+        return False
+
+    def act():
+        try:
+            if foreground_hwnd() != hwnd or macro_input_active():
+                return finish()
+            game = as_window(hwnd)
+            state['center'] = (game.x + game.width // 2, game.y + game.height // 2)
+            move_cursor(*state['center'])
+            nudge_mouse(8, 0)
+            state['nudged'] = True
+        except (OSError, login.LoginError):
+            return finish()
+        picker.GLib.timeout_add(150, finish)
+        return False
+
+    picker.GLib.timeout_add(AFK_SETTLE_MS if switch else 0, act)
 
 
 def show_afk(picker, window, now, calibrating=False):
