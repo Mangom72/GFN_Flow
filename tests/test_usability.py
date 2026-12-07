@@ -184,5 +184,65 @@ class FlowTests(unittest.TestCase):
         self.assertIsNone(self.picker.pending)
 
 
+class PlacementTests(unittest.TestCase):
+    """Stage 3: features live where they are used."""
+    setUp = UsabilityTests.setUp
+    studio = UsabilityTests.studio
+
+    def test_studio_keeps_only_everyday_tabs(self):
+        manager = self.studio()
+        names = [manager.tabs.get_tab_label(manager.tabs.get_nth_page(i)).get_accessible().get_name()
+                 for i in range(manager.tabs.get_n_pages())]
+        self.assertEqual(names, ['Library', 'History', 'Visual Workflows'])
+
+    def test_rare_popup_tools_sit_in_the_more_menu(self):
+        self.picker.render()
+        Gtk = self.picker.Gtk
+        items = self.picker.tools_more.get_popup().get_children()
+        for key in ('calibrate', 'restart'):
+            self.assertIsInstance(self.picker.tool_buttons[key], Gtk.MenuItem)
+            self.assertIn(self.picker.tool_buttons[key], items)
+        self.assertEqual(self.picker.tools_more.get_accessible().get_name(), 'More tools')
+
+    def test_login_accounts_open_from_the_editor_and_back_returns_to_it(self):
+        manager = self.studio()
+        macro = self.library.macros[0]
+        manager.edit(macro)
+        self.assertTrue(manager.accounts_button.get_sensitive())
+        manager.accounts_button.clicked()
+        self.assertEqual(manager.views.get_visible_child_name(), 'accounts')
+        self.assertEqual(manager.back_target(), 'Back to macro')
+        self.assertEqual(manager.login_page.target.get_active_id(), macro['id'])
+        self.assertEqual(manager.login_page.account.get_text(), self.profile.user)
+        manager.back()
+        self.assertEqual(manager.views.get_visible_child_name(), 'editor')
+        self.assertEqual(manager.draft['id'], macro['id'])
+        self.assertTrue(manager.credentials.get_expanded())
+
+    def test_accounts_need_a_saved_unchanged_login_macro(self):
+        manager = self.studio()
+        manager.edit(new_macro('login'))
+        self.assertFalse(manager.accounts_button.get_sensitive())
+        manager.edit(self.library.macros[0])
+        manager.fields['name'].set_text('Renamed')
+        manager.accounts_button.clicked()
+        self.assertEqual(manager.views.get_visible_child_name(), 'editor')
+        self.assertEqual(manager.notice.get_text(), 'Save or discard your changes before managing accounts.')
+
+    def test_game_blacklist_lives_in_settings(self):
+        from ui_game_blacklist import GameBlacklistPage
+        self.picker.show_settings()
+        page = self.picker.settings_page.blacklist
+        self.assertIsInstance(page, GameBlacklistPage)
+        self.assertEqual([row.game_name for row in page.detected.get_children()], ['Demo'])
+        self.assertIn('Game detection', self.picker.settings_page.info)
+
+    def test_visual_workflows_explain_themselves(self):
+        from ui_localization import KO
+        from ui_visual_workflows import VISUAL_INFO
+        self.assertIn(VISUAL_INFO, KO)
+        self.assertIn('Acts when a chosen image appears on the game screen.', KO)
+
+
 if __name__ == '__main__':
     unittest.main()

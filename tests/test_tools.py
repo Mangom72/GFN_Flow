@@ -117,7 +117,7 @@ class ToolUiTests(unittest.TestCase):
         tools = self.picker.tool_buttons['vpn'].get_parent()
         self.assertIsInstance(tools, self.picker.Gtk.Box)
         self.assertTrue(tools.get_visible())
-        self.assertEqual(len(tools.get_children()), 5)
+        self.assertEqual(len(tools.get_children()), 4)  # VPN, anti-AFK, More tools, status
         for button in tools.get_children():
             self.assertTrue(button.get_visible())
             self.assertFalse(button.get_label())

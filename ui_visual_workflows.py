@@ -8,6 +8,11 @@ from pathlib import Path
 
 from detection import session_key
 
+VISUAL_INFO = ('A workflow watches the game screen for an image you capture, such as a button. '
+               'When it appears, a step can click it, press a key or run one of your macros; '
+               'otherwise it waits or skips after a timeout. Use it for things that appear at '
+               'unpredictable times. Save the workflow, then Start it while the game is open.')
+
 
 class VisualWorkflowsPage:
     def __init__(self, manager):
@@ -20,6 +25,13 @@ class VisualWorkflowsPage:
         self.alive = True
         self.image = None
         self.page = manager.page('Visual Workflows')
+        intro = self.Gtk.Box(spacing=2)
+        summary = self.picker.label('Acts when a chosen image appears on the game screen.', 'muted')
+        intro.pack_start(summary, False, False, 0)
+        info = self.picker.help_button('Visual Workflows', VISUAL_INFO)
+        info.set_valign(self.Gtk.Align.CENTER)
+        intro.pack_start(info, False, False, 0)
+        self.page.pack_start(intro, False, False, 0)
         self.selector = self.Gtk.ComboBoxText()
         self.compact_combo(self.selector)
         self.page.pack_start(self.selector, False, False, 0)

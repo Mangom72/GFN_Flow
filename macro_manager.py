@@ -65,9 +65,7 @@ class Manager:
         from ui_visual_workflows import VisualWorkflowsPage
         self.visual_page = VisualWorkflowsPage(self)
         from ui_login_credentials import LoginCredentialsPage
-        self.login_page = LoginCredentialsPage(self)
-        from ui_game_blacklist import GameBlacklistPage
-        self.game_blacklist = GameBlacklistPage(self)
+        self.login_page = LoginCredentialsPage(self)  # Opened from a login macro's editor.
         self.views.connect('notify::visible-child-name', self.update_back)
         self.tabs.connect('notify::page', self.update_back)
         self.tabs.connect('switch-page', self.update_tab_titles)
@@ -89,6 +87,8 @@ class Manager:
         if (view == 'editor' and self.editor.get_children()[0].get_current_page() == 1
                 and self.action_stack.get_visible_child_name() == 'record'):
             return 'Back to actions'
+        if view == 'accounts' and getattr(self, 'accounts_return', None):
+            return 'Back to macro'
         if view != 'browse' or self.tabs.get_current_page() != 0:
             return 'Back to library'
         return 'Back to game macros'
@@ -102,12 +102,34 @@ class Manager:
         target = self.back_target()
         if target == 'Back to actions':
             self.record_back()
+        elif target == 'Back to macro':
+            self.close_accounts()
         elif target == 'Back to library':
             if self.views.get_visible_child_name() == 'editor' and not self.confirm_leave():
                 return
             self.show_library()
         else:
             self.close()
+
+    def open_accounts(self):
+        identity = self.draft['id'] if self.draft else None
+        if not self.library.get(identity) or self.kind.get_active_id() != 'login':
+            raise ValueError('Save this login macro first, then manage its accounts.')
+        if self.has_unsaved():
+            raise ValueError('Save or discard your changes before managing accounts.')
+        self.accounts_return = identity
+        self.views.set_visible_child_name('accounts')
+        self.login_page.target.set_active_id(identity)
+
+    def close_accounts(self):
+        macro = self.library.get(getattr(self, 'accounts_return', None))
+        self.accounts_return = None
+        if not macro:
+            self.show_library()
+            return
+        self.edit(macro)  # Reload so the editor shows the accounts just saved.
+        self.editor.get_children()[0].set_current_page(0)
+        self.credentials.set_expanded(True)
 
     def form_state(self):
         if not self.draft or not hasattr(self, 'steps') or not hasattr(self, 'kind'):
@@ -203,8 +225,12 @@ class Manager:
         except (ValueError, OSError, KeyError, TypeError, login.LoginError) as exc:
             self.say(str(exc), error=True)
 
-    def page(self, name):
+    def page(self, name, view=None):
+        """A top-level tab, or with view= a contextual page reached from another screen."""
         page = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=8)
+        if view:
+            self.views.add_named(page, view)
+            return page
         icon = {'Library': 'view-list-symbolic', 'History': 'document-open-recent-symbolic',
                 'Visual Workflows': 'image-x-generic-symbolic',
                 'Login Credentials': 'dialog-password-symbolic',
@@ -527,7 +553,8 @@ class Manager:
             return False
         key = Gdk.keyval_name(event.keyval) or ''
         control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
-        if control and key in ('1', '2', '3', '4', '5') and self.views.get_visible_child_name() == 'browse':
+        if (control and key in ('1', '2', '3', '4', '5') and int(key) <= self.tabs.get_n_pages()
+                and self.views.get_visible_child_name() == 'browse'):
             self.tabs.set_current_page(int(key) - 1)
             return True
         if control and key.lower() == 'f':
@@ -545,7 +572,7 @@ class Manager:
         if control and key.lower() == 's' and self.views.get_visible_child_name() == 'browse' and self.tabs.get_current_page() == 2:
             self.safe(self.visual_page.save)
             return True
-        if control and key.lower() == 's' and self.views.get_visible_child_name() == 'browse' and self.tabs.get_current_page() == 3:
+        if control and key.lower() == 's' and self.views.get_visible_child_name() == 'accounts':
             if self.login_page.button.get_sensitive():
                 self.login_page.button.clicked()
             return True
@@ -790,6 +817,13 @@ class Manager:
         self.field('New password (optional; saved only to your keyring)', '', 'password', secret=True)
         self.fields['password'].set_placeholder_text('Leave blank to keep saved password')
         self.fields['password'].set_tooltip_text('Stored only in your system keyring. Leave blank to keep the saved password.')
+        # Extra accounts for the same login live one click away, not in a separate top-level tab.
+        self.accounts_button = self.picker.button('Manage login accounts', lambda: self.safe(self.open_accounts),
+                                                  labeled=True)
+        self.accounts_button.set_halign(Gtk.Align.START)
+        self.accounts_button.set_tooltip_text('Add a second account for this login or change a saved one.')
+        self.accounts_button.set_sensitive(bool(self.library.get(macro['id'])) and macro['kind'] == 'login')
+        self.form.pack_start(self.accounts_button, False, False, 0)
         self.form.show_all()
         self.form = identity_form
         limit = self.field('Login-only action count (0 = all; Full login plays all)', self.draft.get('login_limit', 0), 'login_limit', (0, 1000))

@@ -443,8 +443,8 @@ class Picker:
             windows = login.all_windows()
             if self.library.remember_detected(candidates(windows, self.profiles).values()):
                 self.profiles = self.library.detection_profiles(self.profiles)
-                if self.manager:
-                    self.manager.game_blacklist.refresh()
+                if self.settings_page:
+                    self.settings_page.blacklist.refresh()
             previous = set(self.sessions.attempted)
             self.sessions.update(windows, self.profiles, blocked=self.library.window_is_blocked)
             self.detected_windows = windows
@@ -587,6 +587,7 @@ class Picker:
         self.settings_page.root.show_all()
         self.settings_page.vpn.refresh()
         self.settings_page.vpn.load_profiles()
+        self.settings_page.blacklist.refresh()
         self.stack.set_visible_child_name('settings')
         self.resize_view(self.library_height if self.settings_return == 'manager' else self.height)
         self.window.show_all()
@@ -1002,7 +1003,7 @@ class Picker:
             popup.signal_handlers.clear()
             popup.key_handler = None
             popup.destroy()
-            button = getattr(self, 'tool_buttons', {}).get('restart')
+            button = getattr(self, 'tools_more', None)
             if button is not None and button.get_mapped() and button.get_sensitive():
                 button.grab_focus()
 
@@ -1352,14 +1353,32 @@ class Picker:
         self.tool_buttons = dict(
             vpn=self.button('VPN', self.vpn_action),
             afk=self.button('Toggle anti-AFK', lambda: self.run_command(
-                [str(Path.home() / '.local/bin/gfn-anti-afk'), 'toggle'], 'Anti-AFK toggled')),
-            calibrate=self.button('Calibrate login', self.calibrate_action, bool(matching)),
-            restart=self.button('Force restart GeForce NOW', self.request_gfn_restart))
-        self.tool_buttons['restart'].get_style_context().add_class('danger')
+                [str(Path.home() / '.local/bin/gfn-anti-afk'), 'toggle'], 'Anti-AFK toggled')))
         from ui_vpn_hover import VpnHover
         self.vpn_hover = VpnHover(self, self.tool_buttons['vpn'])
         for button in self.tool_buttons.values():
             tools.pack_start(button, False, False, 0)
+        # Rare or disruptive tools live behind "More" instead of beside the everyday toggles.
+        more = Gtk.MenuButton()
+        more.set_image(Gtk.Image.new_from_icon_name('view-more-symbolic', Gtk.IconSize.BUTTON))
+        more.set_tooltip_text('More tools')
+        more.get_accessible().set_name('More tools')
+        menu = Gtk.Menu()
+        for key, title, callback, enabled in (
+                ('calibrate', 'Calibrate login', self.calibrate_action, bool(matching)),
+                ('restart', 'Force restart GeForce NOW…', self.request_gfn_restart, True)):
+            item = Gtk.MenuItem()
+            self.localizer.bind(item, 'label', title)
+            item.set_sensitive(enabled and not self.busy)
+            item.connect('activate', lambda _, callback=callback: callback())
+            menu.append(item)
+            self.tool_buttons[key] = item
+        self.tool_buttons['calibrate'].set_tooltip_text(
+            'Re-record the click positions of this game\'s login. Needs the game open.')
+        menu.show_all()
+        more.set_popup(menu)
+        self.tools_more = more
+        tools.pack_start(more, False, False, 0)
         self.status_button = self.help_button('Status and shortcuts', lambda: self.message +
             '\n\nF9 · open / stop\nF10 · VPN on / off\n↑ ↓ · select   Enter · run   Esc · back\nTab · next control   Ctrl+L · Library\nGuide · open   D-pad · navigate   A · select   B · back\nLB / RB · previous / next control\nF9 behavior can be changed in Settings.')
         self.update_status_button()

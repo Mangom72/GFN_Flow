@@ -596,5 +596,18 @@
   "Advanced settings": "고급 설정",
   "Run now": "지금 실행",
   "Run on the next F9 in its game": "해당 게임에서 다음 F9를 누르면 실행",
-  "Save or discard the macro you are editing first.": "편집 중인 매크로를 먼저 저장하거나 버리십시오."
+  "Save or discard the macro you are editing first.": "편집 중인 매크로를 먼저 저장하거나 버리십시오.",
+  "More tools": "도구 더 보기",
+  "Force restart GeForce NOW…": "GeForce NOW 강제 재시작…",
+  "Re-record the click positions of this game's login. Needs the game open.": "이 게임 로그인의 클릭 위치를 다시 기록합니다. 게임이 열려 있어야 합니다.",
+  "Manage login accounts": "로그인 계정 관리",
+  "Add a second account for this login or change a saved one.": "이 로그인에 두 번째 계정을 추가하거나 저장된 계정을 변경합니다.",
+  "Back to macro": "매크로로 돌아가기",
+  "Login accounts": "로그인 계정",
+  "Save this login macro first, then manage its accounts.": "먼저 이 로그인 매크로를 저장한 뒤 계정을 관리하세요.",
+  "Save or discard your changes before managing accounts.": "계정을 관리하기 전에 변경 사항을 저장하거나 취소하세요.",
+  "Game detection": "게임 인식",
+  "GFN Flow remembers each GFN game it detects so you can choose it for macros. Delete a game you never want detected; it moves to the blacklist. Unblock and restore puts it back in the list; Remove only just lets it be detected again.": "GFN Flow는 인식한 GFN 게임을 기억해 두었다가 매크로의 게임으로 고를 수 있게 합니다. 다시 인식되지 않길 원하는 게임은 삭제하면 블랙리스트로 옮겨집니다. 차단 해제 및 복구는 목록에 되돌려 놓고, 블랙리스트에서만 삭제는 다시 인식될 수 있게만 합니다.",
+  "Acts when a chosen image appears on the game screen.": "지정한 이미지가 게임 화면에 나타나면 동작합니다.",
+  "A workflow watches the game screen for an image you capture, such as a button. When it appears, a step can click it, press a key or run one of your macros; otherwise it waits or skips after a timeout. Use it for things that appear at unpredictable times. Save the workflow, then Start it while the game is open.": "워크플로는 버튼처럼 직접 캡처한 이미지가 게임 화면에 나타나는지 지켜봅니다. 나타나면 단계에 따라 그 위치를 클릭하거나, 키를 누르거나, 매크로를 실행합니다. 나타나지 않으면 기다리거나 시간 초과 후 건너뜁니다. 언제 나타날지 모르는 화면에 쓰세요. 워크플로를 저장한 뒤 게임이 열린 상태에서 시작하세요."
 }

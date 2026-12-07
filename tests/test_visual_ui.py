@@ -94,7 +94,7 @@ class VisualUITests(unittest.TestCase):
         self.pump()
         names = [self.manager.tabs.get_tab_label(self.manager.tabs.get_nth_page(i)).get_accessible().get_name()
                  for i in range(self.manager.tabs.get_n_pages())]
-        self.assertEqual(names, ['Library', 'History', 'Visual Workflows', 'Login Credentials', 'Blacklist'])
+        self.assertEqual(names, ['Library', 'History', 'Visual Workflows'])
         self.assertLessEqual(self.ui.form.get_preferred_width()[0], 336)
         widths = {name: getattr(self.manager, name).get_preferred_width()[0]
                   for name in ('root', 'views', 'tabs')}

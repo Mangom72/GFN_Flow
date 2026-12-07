@@ -9,7 +9,9 @@ class LoginCredentialsPage:
         self.picker = picker = manager.picker
         self.library = manager.library
         Gtk = manager.Gtk
-        self.page = manager.page('Login Credentials')
+        self.page = manager.page('Login Credentials', view='accounts')
+        heading = picker.label('Login accounts', 'game')
+        self.page.pack_start(heading, False, False, 0)
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -58,7 +60,8 @@ class LoginCredentialsPage:
 
         self.selection_changed = self.target.connect('changed', lambda *_: self.reload_profiles())
         self.password.connect('activate', lambda *_: self.button.clicked() if self.button.get_sensitive() else None)
-        manager.tabs.connect('switch-page', self.switch_page)
+        manager.views.connect('notify::visible-child-name',
+                              lambda stack, _: self.switch_page(None, stack.get_visible_child(), 0))
         self.page.connect('unmap', lambda *_: self.password.set_text(''))
 
     def field(self, title, widget, conditional=False):

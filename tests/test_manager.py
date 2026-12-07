@@ -54,7 +54,7 @@ class ManagerTests(unittest.TestCase):
         def tab_names():
             return [self.manager.tabs.get_tab_label(self.manager.tabs.get_nth_page(index)).get_accessible().get_name()
                     for index in range(self.manager.tabs.get_n_pages())]
-        self.assertEqual(tab_names(), ['Library', 'History', 'Visual Workflows', 'Login Credentials', 'Blacklist'])
+        self.assertEqual(tab_names(), ['Library', 'History', 'Visual Workflows'])
         self.select(self.library.macros[0]['id'])
         self.click('Edit')
         self.assertEqual(self.manager.views.get_visible_child_name(), 'editor')
@@ -65,24 +65,24 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.manager.editor_title.get_text(), 'New macro')
         self.manager.choose_file(True)
         self.assertEqual(self.manager.views.get_visible_child_name(), 'files')
-        self.assertEqual(tab_names(), ['Library', 'History', 'Visual Workflows', 'Login Credentials', 'Blacklist'])
+        self.assertEqual(tab_names(), ['Library', 'History', 'Visual Workflows'])
 
-    def test_blacklist_tab_can_delete_restore_and_remove_only(self):
-        self.manager.tabs.set_current_page(4)
-        page = self.manager.game_blacklist
+    def test_settings_blacklist_can_delete_restore_and_remove_only(self):
+        self.picker.show_settings()
+        page = self.picker.settings_page.blacklist
         page.detected.select_row(page.detected.get_row_at_index(0))
-        self.click('Delete detected game')
+        page.delete.clicked()
         self.assertEqual(self.library.games, [])
         self.assertEqual([game['name'] for game in self.library.blacklist], ['Demo'])
         self.assertEqual(len(self.library.macros), 1)
         page.blocked.select_row(page.blocked.get_row_at_index(0))
-        self.click('Unblock and restore')
+        page.restore.clicked()
         self.assertEqual([game['name'] for game in self.library.games], ['Demo'])
         self.assertEqual(self.library.blacklist, [])
         page.detected.select_row(page.detected.get_row_at_index(0))
-        self.click('Delete detected game')
+        page.delete.clicked()
         page.blocked.select_row(page.blocked.get_row_at_index(0))
-        self.click('Remove only')
+        page.forget.clicked()
         self.assertEqual(self.library.blacklist, [])
         self.assertEqual(self.library.games, [])
         reloaded = MacroLibrary(self.library.path, [self.profile])
@@ -96,18 +96,19 @@ class ManagerTests(unittest.TestCase):
         from types import SimpleNamespace
 
         tabs = self.manager.tabs
-        for index in range(5):
+        for index in range(3):
             event = SimpleNamespace(keyval=Gdk.KEY_1 + index, state=Gdk.ModifierType.CONTROL_MASK)
             self.assertTrue(self.manager.keyboard(self.manager.window, event))
             self.assertEqual(tabs.get_current_page(), index)
-            self.assertEqual([tabs.get_tab_label(tabs.get_nth_page(i)).title_reveal.get_reveal_child() for i in range(5)],
-                             [i == index for i in range(5)])
+            self.assertEqual([tabs.get_tab_label(tabs.get_nth_page(i)).title_reveal.get_reveal_child() for i in range(3)],
+                             [i == index for i in range(3)])
             selected = tabs.get_tab_label(tabs.get_nth_page(index))
             self.assertTrue(selected.title.get_visible() and selected.title.get_child_visible())
 
     def test_login_tab_registers_credentials_without_detaching_legacy_actions(self):
         macro = self.library.macros[0]
-        self.manager.tabs.set_current_page(3)
+        self.manager.edit(macro)
+        self.manager.open_accounts()
         page = self.manager.login_page
         self.assertEqual(page.target.get_active_id(), macro['id'])
         self.assertEqual(page.account.get_text(), self.profile.user)
@@ -131,7 +132,8 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.library.auto_for('Demo')['credential_key'], profile.credential_key)
 
     def test_login_tab_adds_edits_and_removes_a_second_account(self):
-        self.manager.tabs.set_current_page(3)
+        self.manager.edit(self.library.macros[0])
+        self.manager.open_accounts()
         page = self.manager.login_page
         macro = self.library.macros[0]
         self.assertFalse(page.profile_field.get_visible())

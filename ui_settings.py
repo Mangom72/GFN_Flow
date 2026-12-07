@@ -22,6 +22,9 @@ INFO = {
                                         'disconnects after about 8 idle minutes. It waits while you are playing. '
                                         'On: if GFN is in the background, it switches to GFN for under a second, '
                                         'moves the mouse, then switches back. Off: it works only while GFN is focused.',
+    'Game detection': 'GFN Flow remembers each GFN game it detects so you can choose it for macros. '
+                      'Delete a game you never want detected; it moves to the blacklist. '
+                      'Unblock and restore puts it back in the list; Remove only just lets it be detected again.',
     'Shortcuts': 'Global keys that work in any app, including GFN. Open / stop macros: opens this popup or '
                  'stops a running macro. VPN on / off: connects or disconnects the VPN. '
                  'Toggle hotspot: turns Windows Mobile Hotspot on or off.',
@@ -240,6 +243,20 @@ class SettingsPage:
             self.afk_background.set_active(picker.preferences.data['afk_background'])
             row('Keep GFN alive in the background', self.afk_background,
                 info=INFO['Keep GFN alive in the background'])
+
+        section = Gtk.Box(spacing=2)
+        section.get_style_context().add_class('context-bar')
+        section.set_margin_top(8)
+        section.pack_start(picker.label('Game detection', 'section'), False, False, 0)
+        detection_info = picker.help_button('Game detection', INFO['Game detection'])
+        detection_info.set_valign(Gtk.Align.CENTER)
+        section.pack_start(detection_info, False, False, 0)
+        self.info['Game detection'] = detection_info
+        content.pack_start(section, False, False, 0)
+        detection = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        content.pack_start(detection, False, False, 0)
+        from ui_game_blacklist import GameBlacklistPage
+        self.blacklist = GameBlacklistPage(picker, detection)
 
         self.shortcuts = ShortcutSettings(picker)
         from ui_vpn import VpnPanel
