@@ -374,6 +374,20 @@ class Picker:
             self.manager = Manager(self)
         self.manager.show()
 
+    def record_new_macro(self):
+        """New normal macro for the detected game, recording armed in one click."""
+        if not self.game or self.busy:
+            return
+        self.manage()
+        manager = self.manager
+        if manager is None or self.stack.get_visible_child_name() != 'manager':
+            return
+        if manager.has_unsaved():
+            manager.say('Save or discard the macro you are editing first.', error=True)
+            return
+        manager.edit(manager.new_draft('normal'))
+        manager.quick_record()
+
     def show_picker(self):
         if self.manager:
             self.manager.show_library()
@@ -875,6 +889,7 @@ class Picker:
                  'Delete': 'user-trash-symbolic', 'Restore': 'edit-undo-symbolic',
                  'Queue for F9': 'media-playback-start-symbolic', 'Run': 'media-playback-start-symbolic',
                  'New action': 'edit-clear-symbolic', 'Record actions': 'media-record-symbolic',
+                 'Recording options': 'open-menu-symbolic', 'Record a macro for this game': 'media-record-symbolic',
                  'Discard recording': 'edit-undo-symbolic',
                  'Full login': 'media-skip-forward-symbolic',
                  'Toggle anti-AFK': 'input-mouse-symbolic', 'Calibrate login': 'find-location-symbolic',
@@ -1291,6 +1306,15 @@ class Picker:
             self.quick_sections[kind] = section
             self.quick_lists[kind] = rows
         self.quick_rows = self.quick_lists['login']
+        self.record_new_button = None
+        if self.game:
+            # Shortest path to a new macro: draft for this game, armed; F9 in the game records.
+            self.record_new_button = self.button('Record a macro for this game', self.record_new_macro,
+                                                 not self.busy, labeled=True)
+            self.record_new_button.get_style_context().add_class('flat')
+            self.record_new_button.set_halign(Gtk.Align.START)
+            self.record_new_button.set_margin_top(4)
+            groups.pack_start(self.record_new_button, False, False, 0)
         scroll.add(groups)
         self.panel.pack_start(scroll, True, True, 0)
         footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)

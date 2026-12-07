@@ -7,6 +7,9 @@ from macro_library import TYPES, new_macro, parse_step, store_login_secret, vali
 from macro_inputs import ActionInputs, GameInputs
 from ui_theme import TOKENS, category_markup, macro_markup
 
+ADVANCED_FIELDS = ('login_limit', 'repeat_delay', 'step_delay', 'ref_width', 'ref_height')
+ADVANCED_DEFAULTS = dict(login_limit=0, repeat_delay=500, step_delay=15, ref_width=1920, ref_height=1080)
+
 
 class Manager:
     def __init__(self, picker, offscreen=False, width=920, height=600):
@@ -326,7 +329,7 @@ class Manager:
         self.context.set_no_show_all(True)
         self.context_buttons = {}
         for title, action in [('Edit', 'edit'), ('Duplicate', 'duplicate'), ('Hide / Show', 'hide'),
-                              ('Delete', 'delete'), ('Restore', 'restore'), ('Queue for F9', 'queue')]:
+                              ('Delete', 'delete'), ('Restore', 'restore'), ('Run', 'queue')]:
             button = self.picker.button(title, lambda action=action: self.safe(lambda: self.act(action)))
             button.set_no_show_all(True)
             if action == 'delete':
@@ -507,6 +510,14 @@ class Manager:
             if self.Gtk.IconTheme.get_default().has_icon(icon):
                 self.context_buttons['hide'].set_image(self.Gtk.Image.new_from_icon_name(icon, self.Gtk.IconSize.BUTTON))
             self.context_buttons['queue'].set_sensitive(not macro['hidden'] and macro['enabled'] and not self.picker.busy)
+            self.context_buttons['queue'].set_tooltip_text(self.picker.tr(
+                'Run now' if self.runs_now(macro) else 'Run on the next F9 in its game'))
+
+    def runs_now(self, macro):
+        """True when the popup was opened over this macro's game, so Run can play it at once."""
+        import re
+        game = getattr(self.picker, 'game', None)
+        return bool(game and re.search(macro['title_re'].replace('(?i)', ''), game[0].title, re.I))
 
     def keyboard(self, window, event):
         from gi.repository import Gdk
@@ -583,6 +594,9 @@ class Manager:
         elif action == 'queue':
             if macro['hidden'] or not macro['enabled']:
                 self.say('Show and enable this macro before running it.')
+                return
+            if self.runs_now(macro):
+                self.picker.run_macro(macro)
                 return
             self.picker.pending = identity
             self.picker.message = f'Queued: {macro["name"]}. Focus its game, then press F9.'
@@ -667,11 +681,19 @@ class Manager:
         if numeric:
             if not hasattr(self, 'numeric_grid'):
                 self.numeric_grid = Gtk.Grid(column_spacing=12, row_spacing=10)
-                self.numeric_index = 0
                 self.playback_form.pack_start(self.numeric_grid, False, False, 0)
+                # Timing and reference size rarely change; keep them folded away.
+                self.advanced = Gtk.Expander(label='Advanced settings')
+                self.advanced_grid = Gtk.Grid(column_spacing=12, row_spacing=10)
+                self.advanced_grid.set_margin_top(8)
+                self.advanced.add(self.advanced_grid)
+                self.playback_form.pack_start(self.advanced, False, False, 0)
+                self.numeric_index = {}
+            grid = self.advanced_grid if key in ADVANCED_FIELDS else self.numeric_grid
+            index = self.numeric_index.get(grid, 0)
             group.set_hexpand(True)
-            self.numeric_grid.attach(group, self.numeric_index % 2, self.numeric_index // 2, 1, 1)
-            self.numeric_index += 1
+            grid.attach(group, index % 2, index // 2, 1, 1)
+            self.numeric_index[grid] = index + 1
         else:
             self.form.pack_start(group, False, False, 0)
         self.fields[key] = entry
@@ -718,7 +740,9 @@ class Manager:
         sections.append_page(self.action_stack, Gtk.Label(label='Actions'))
         record_header = Gtk.Box(spacing=8)
         record_header.pack_start(self.picker.label('Action sequence', 'section'), True, True, 0)
-        self.record_button = self.picker.button('Record actions', self.record_setup, labeled=True)
+        self.record_button = self.picker.button('Record actions', self.quick_record, labeled=True)
+        self.record_options_button = self.picker.button('Recording options', self.record_setup)
+        record_header.pack_end(self.record_options_button, False, False, 0)
         record_header.pack_end(self.record_button, False, False, 0)
         self.discard_record_button = self.picker.button('Discard recording', self.discard_recording)
         self.discard_record_button.set_tooltip_text('Discard recording and restore the actions from before it')
@@ -789,6 +813,9 @@ class Manager:
         self.field('Reference width', self.draft['ref_width'], 'ref_width', (1, 10000))
         self.field('Reference height', self.draft['ref_height'], 'ref_height', (1, 10000))
         self.playback_form.reorder_child(self.numeric_grid, -1)
+        self.playback_form.reorder_child(self.advanced, -1)
+        self.advanced.set_expanded(any(self.draft.get(key, default) != default
+                                       for key, default in ADVANCED_DEFAULTS.items()))
         self.steps = Gtk.ListStore(str)
         for step in self.draft['steps']:
             self.steps.append([step])
@@ -939,6 +966,15 @@ class Manager:
         self.save_button.set_sensitive(False)
         self.say('')
 
+    def quick_record(self):
+        """One click arms recording with the current options; F9 in the game then starts and stops it."""
+        self.record_setup()
+        try:
+            self.arm_recording()
+        except (ValueError, OSError, KeyError, TypeError, login.LoginError) as exc:
+            self.record_back()
+            self.say(str(exc), error=True)
+
     def record_back(self):
         self.picker.cancel_recording()
         self.say('')
@@ -1062,11 +1098,12 @@ class Manager:
         self.auto.set_sensitive(is_login)
         self.auto.set_visible(is_login)
         self.login_limit_group.set_visible(is_login)
-        numeric = (['login_limit'] if is_login else []) + ['repeat', 'repeat_delay', 'step_delay', 'ref_width', 'ref_height']
-        for index, key in enumerate(numeric):
-            group = self.fields[key].get_parent()
-            self.numeric_grid.child_set_property(group, 'left-attach', index % 2)
-            self.numeric_grid.child_set_property(group, 'top-attach', index // 2)
+        advanced = (['login_limit'] if is_login else []) + ['repeat_delay', 'step_delay', 'ref_width', 'ref_height']
+        for grid, keys in ((self.numeric_grid, ['repeat']), (self.advanced_grid, advanced)):
+            for index, key in enumerate(keys):
+                group = self.fields[key].get_parent()
+                grid.child_set_property(group, 'left-attach', index % 2)
+                grid.child_set_property(group, 'top-attach', index // 2)
         has_credentials = any(row[0] in ('id', 'pw') for row in self.steps)
         self.credentials.set_visible(is_login or has_credentials)
 

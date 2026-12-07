@@ -107,5 +107,82 @@ class UsabilityTests(unittest.TestCase):
         self.assertEqual(manager.add_action_button.get_label(), 'Add action')
 
 
+class FlowTests(unittest.TestCase):
+    """Stage 2: one-click recording, folded advanced settings, Run that runs or queues."""
+    setUp = UsabilityTests.setUp
+    studio = UsabilityTests.studio
+
+    def test_record_button_arms_at_once(self):
+        manager = self.studio()
+        macro = new_macro('normal')
+        macro.update(game='Demo', title_re='Demo')
+        manager.edit(macro)
+        manager.record_button.clicked()
+        self.assertIs(self.picker.pending_record, manager)
+        self.assertEqual(manager.action_stack.get_visible_child_name(), 'record')
+        self.assertFalse(self.picker.window.get_visible())
+
+    def test_record_button_without_a_game_explains_and_stays(self):
+        manager = self.studio()
+        manager.edit(new_macro('normal'))
+        manager.record_button.clicked()
+        self.assertIsNone(self.picker.pending_record)
+        self.assertEqual(manager.action_stack.get_visible_child_name(), 'edit')
+        self.assertIn('Choose a game', manager.notice.get_text())
+
+    def test_options_button_still_opens_recording_options(self):
+        manager = self.studio()
+        manager.edit(new_macro('normal'))
+        manager.record_options_button.clicked()
+        self.assertEqual(manager.action_stack.get_visible_child_name(), 'record')
+        self.assertIsNone(self.picker.pending_record)
+
+    def test_popup_records_a_new_macro_for_the_game_in_one_click(self):
+        self.picker.game = self.game
+        self.picker.render()
+        self.assertIsNotNone(self.picker.record_new_button)
+        self.picker.record_new_button.clicked()
+        manager = self.picker.manager
+        self.assertIs(self.picker.pending_record, manager)
+        self.assertEqual(manager.draft['game'], 'Demo')
+        self.assertEqual(manager.fields['name'].get_text(), 'Demo macro 1')
+        self.picker.cancel_recording()
+
+    def test_popup_has_no_record_button_without_a_game(self):
+        self.picker.render()
+        self.assertIsNone(self.picker.record_new_button)
+
+    def test_timing_and_reference_size_are_folded_unless_changed(self):
+        manager = self.studio()
+        macro = new_macro('normal')
+        macro.update(game='Demo', title_re='Demo')
+        manager.edit(macro)
+        for key in ('repeat_delay', 'step_delay', 'ref_width', 'ref_height'):
+            self.assertTrue(manager.fields[key].is_ancestor(manager.advanced), key)
+        self.assertFalse(manager.fields['repeat'].is_ancestor(manager.advanced))
+        self.assertFalse(manager.advanced.get_expanded())
+        macro['step_delay'] = 40
+        manager.edit(macro)
+        self.assertTrue(manager.advanced.get_expanded())
+
+    def test_library_run_plays_now_over_its_game_and_queues_otherwise(self):
+        manager = self.studio()
+        macro = self.library.macros[0]
+        from unittest.mock import patch as mock_patch
+        for row in manager.rows[0].iterchildren():
+            manager.tree.get_selection().select_path(row.path)
+        with mock_patch.object(self.picker, 'run_macro') as run:
+            manager.act('queue')
+            run.assert_not_called()
+        self.assertEqual(self.picker.pending, macro['id'])
+        self.picker.pending = None
+        self.picker.game = self.game
+        manager.tree.get_selection().select_path(next(iter(manager.rows[0].iterchildren())).path)
+        with mock_patch.object(self.picker, 'run_macro') as run:
+            manager.act('queue')
+            run.assert_called_once_with(macro)
+        self.assertIsNone(self.picker.pending)
+
+
 if __name__ == '__main__':
     unittest.main()

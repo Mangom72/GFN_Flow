@@ -229,7 +229,7 @@ class ManagerTests(unittest.TestCase):
         macro = self.library.macros[0]
         self.select(macro['id'])
         with patch.object(login, 'run') as run:
-            self.click('Queue for F9')
+            self.click('Run')  # No game is detected here, so Run queues for the next F9.
             run.assert_not_called()
         self.assertEqual(self.picker.pending, macro['id'])
         self.assertFalse(self.manager.window.get_visible())

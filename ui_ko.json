@@ -590,5 +590,11 @@
   "The recognized game session changed. No image captured.": "인식된 게임 세션이 바뀌어 캡처하지 않았습니다.",
   "No match. No input sent.": "일치하는 이미지가 없습니다. 입력은 보내지 않았습니다.",
   "Capture and recognition hide this panel for 3 seconds. Keep the matching recognized game focused. Neither sends input.": "캡처와 인식 테스트는 이 화면을 3초간 숨깁니다. 해당 게임 창을 선택한 상태로 두십시오. 둘 다 입력은 보내지 않습니다.",
-  "Captured images use reference content coordinates, excluding centered letterboxing. Import templates at that same scale. Crop X/Y start at the top-left.": "캡처한 이미지는 가운데 레터박스를 뺀 기준 좌표를 씁니다. 기준 이미지도 같은 배율로 가져오십시오. 자르기 X/Y는 왼쪽 위에서 시작합니다."
+  "Captured images use reference content coordinates, excluding centered letterboxing. Import templates at that same scale. Crop X/Y start at the top-left.": "캡처한 이미지는 가운데 레터박스를 뺀 기준 좌표를 씁니다. 기준 이미지도 같은 배율로 가져오십시오. 자르기 X/Y는 왼쪽 위에서 시작합니다.",
+  "Recording options": "녹화 옵션",
+  "Record a macro for this game": "이 게임 매크로 녹화",
+  "Advanced settings": "고급 설정",
+  "Run now": "지금 실행",
+  "Run on the next F9 in its game": "해당 게임에서 다음 F9를 누르면 실행",
+  "Save or discard the macro you are editing first.": "편집 중인 매크로를 먼저 저장하거나 버리십시오."
 }
