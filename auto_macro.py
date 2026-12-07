@@ -288,9 +288,26 @@ class Picker:
         return False
 
     def publish_playback(self):
+        self.sync_armed_hud()
         if not self.preview:
             self.library.atomic_write(STATE / 'playback.json', {**self.playback, 'input_owner': self.input_owner,
                 'language': self.preferences.data['language']})
+
+    def sync_armed_hud(self):
+        """Show the recording HUD while armed, before the F9 that starts capture."""
+        armed = bool(self.playback.get('armed') and self.pending_record and not self.recorder)
+        widget = self.recording_widget
+        try:
+            if armed:
+                if widget is None:
+                    from ui_recording import RecordingWidget
+                    widget = self.recording_widget = RecordingWidget(self)
+                widget.show_armed(self.game[0] if self.game else None)
+            elif widget is not None and widget.armed:
+                widget.armed = False
+                widget.hide()
+        except Exception as exc:  # The HUD is a hint; arming must still work without it.
+            print(f'Recording HUD unavailable: {exc}', file=sys.stderr)
 
     def progress(self, step, total, repeat, repeats, action):
         if not self.playback.get('running') or self.runner is None:

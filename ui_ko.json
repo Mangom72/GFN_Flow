@@ -609,5 +609,7 @@
   "Game detection": "게임 인식",
   "GFN Flow remembers each GFN game it detects so you can choose it for macros. Delete a game you never want detected; it moves to the blacklist. Unblock and restore puts it back in the list; Remove only just lets it be detected again.": "GFN Flow는 인식한 GFN 게임을 기억해 두었다가 매크로의 게임으로 고를 수 있게 합니다. 다시 인식되지 않길 원하는 게임은 삭제하면 블랙리스트로 옮겨집니다. 차단 해제 및 복구는 목록에 되돌려 놓고, 블랙리스트에서만 삭제는 다시 인식될 수 있게만 합니다.",
   "Acts when a chosen image appears on the game screen.": "지정한 이미지가 게임 화면에 나타나면 동작합니다.",
-  "A workflow watches the game screen for an image you capture, such as a button. When it appears, a step can click it, press a key or run one of your macros; otherwise it waits or skips after a timeout. Use it for things that appear at unpredictable times. Save the workflow, then Start it while the game is open.": "워크플로는 버튼처럼 직접 캡처한 이미지가 게임 화면에 나타나는지 지켜봅니다. 나타나면 단계에 따라 그 위치를 클릭하거나, 키를 누르거나, 매크로를 실행합니다. 나타나지 않으면 기다리거나 시간 초과 후 건너뜁니다. 언제 나타날지 모르는 화면에 쓰세요. 워크플로를 저장한 뒤 게임이 열린 상태에서 시작하세요."
+  "A workflow watches the game screen for an image you capture, such as a button. When it appears, a step can click it, press a key or run one of your macros; otherwise it waits or skips after a timeout. Use it for things that appear at unpredictable times. Save the workflow, then Start it while the game is open.": "워크플로는 버튼처럼 직접 캡처한 이미지가 게임 화면에 나타나는지 지켜봅니다. 나타나면 단계에 따라 그 위치를 클릭하거나, 키를 누르거나, 매크로를 실행합니다. 나타나지 않으면 기다리거나 시간 초과 후 건너뜁니다. 언제 나타날지 모르는 화면에 쓰세요. 워크플로를 저장한 뒤 게임이 열린 상태에서 시작하세요.",
+  "Press {key} in the game to start recording": "게임에서 {key}를 누르면 녹화 시작",
+  "The game window must be in front.": "게임 창이 맨 앞에 있어야 합니다."
 }

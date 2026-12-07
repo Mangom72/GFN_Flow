@@ -130,7 +130,7 @@ class RecordingWidgetTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 manager.record_setup()
                 manager.arm_recording()
-                self.assertFalse(self.hud.window.get_visible())
+                self.assertTrue(self.hud.window.get_visible() and self.hud.armed)
                 with patch.object(self.picker, 'verify_target', return_value=self.game), \
                      patch('macro_recorder.Recorder.start'):
                     self.picker.start_recording(manager, (self.game, self.profile))

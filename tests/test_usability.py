@@ -122,6 +122,34 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(manager.action_stack.get_visible_child_name(), 'record')
         self.assertFalse(self.picker.window.get_visible())
 
+    def test_armed_recording_shows_the_hud_before_f9(self):
+        manager = self.studio()
+        macro = new_macro('normal')
+        macro.update(game='Demo', title_re='Demo')
+        manager.edit(macro)
+        manager.record_button.clicked()
+        hud = self.picker.recording_widget
+        self.assertIsNotNone(hud)
+        self.assertTrue(hud.armed and hud.window.get_visible())
+        self.assertEqual(hud.count.get_text(), 'Press F9 in the game to start recording')
+        self.assertFalse(hud.clock.get_visible() or hud.shortcut.get_visible())
+        self.picker.localizer.set_language('ko')
+        self.assertEqual(hud.count.get_text(), '게임에서 F9를 누르면 녹화 시작')
+        self.picker.cancel_recording()
+        self.assertFalse(hud.window.get_visible())
+
+    def test_recording_hud_leaves_armed_mode_when_capture_starts(self):
+        manager = self.studio()
+        macro = new_macro('normal')
+        macro.update(game='Demo', title_re='Demo')
+        manager.edit(macro)
+        manager.record_button.clicked()
+        hud = self.picker.recording_widget
+        hud.show(self.game[0])
+        self.assertFalse(hud.armed)
+        self.assertTrue(hud.clock.get_visible() and hud.shortcut.get_visible())
+        self.assertEqual(hud.clock.get_text(), '00:00')
+
     def test_record_button_without_a_game_explains_and_stays(self):
         manager = self.studio()
         manager.edit(new_macro('normal'))

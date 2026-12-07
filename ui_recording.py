@@ -88,14 +88,29 @@ class RecordingWidget:
         self.window.add(surface)
         self.actions = self.seconds = 0
         self.last_action = None
+        self.armed = False
         picker.localizer.bind(self.count, 'render', lambda *_: self.render())
         picker.localizer.bind(self.window, 'accessible-name', title)
         picker.window.connect('destroy', lambda *_: self.window.destroy())
 
     def show(self, game):
+        self.armed = False
         self.last_action = None
         self.update(0, 0)
-        if not self.picker.preview:
+        self.place(game)
+        self.window.show_all()
+
+    def show_armed(self, game=None):
+        """Visible from the moment recording is armed, so the next step is never a guess."""
+        self.armed = True
+        self.last_action = None
+        self.actions = self.seconds = 0
+        self.place(game)
+        self.window.show_all()
+        self.render()  # After show_all: armed mode hides the clock and stop key.
+
+    def place(self, game):
+        if game is not None and not self.picker.preview:
             display = self.window.get_display()
             monitor = display.get_monitor_at_point(game.x + game.width // 2, game.y + game.height // 2)
             if monitor:
@@ -109,7 +124,6 @@ class RecordingWidget:
                     top, right = recording_margins(geometry, area, [])
                 self.picker.Layer.set_margin(self.window, self.picker.Layer.Edge.TOP, top)
                 self.picker.Layer.set_margin(self.window, self.picker.Layer.Edge.RIGHT, right)
-        self.window.show_all()
 
     def make_passive(self, window):
         surface = window.get_window()
@@ -125,6 +139,16 @@ class RecordingWidget:
         self.render()
 
     def render(self):
+        key = self.picker.shortcut_name('picker')
+        self.clock.set_visible(not self.armed)
+        self.shortcut.set_visible(not self.armed)
+        if self.armed:
+            self.count.set_text(self.picker.tr('Press {key} in the game to start recording').format(key=key))
+            self.latest.set_text(self.picker.tr('The game window must be in front.'))
+            description = f'{self.count.get_text()} {self.latest.get_text()}'
+            self.window.get_accessible().set_description(description)
+            self.window.set_tooltip_text(description)
+            return
         self.clock.set_text(elapsed_text(self.seconds))
         self.stop_key.set_text(self.picker.shortcut_name('picker'))
         source = '{count} action' if self.actions == 1 else '{count} actions'
