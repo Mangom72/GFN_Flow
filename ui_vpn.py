@@ -7,6 +7,16 @@ import webbrowser
 from detection import login
 from windows_vpn_profiles import COUNTRIES, FILE_LIMIT, LEGACY, PROVIDERS
 
+VPN_INFO = dict(
+    profiles='Pick a provider and country, then import its WireGuard .conf file '
+             '(Get a WireGuard file shows where to download it). Use profile makes it the VPN that '
+             'the VPN button and shortcut connect to.',
+    boot='The VPN service connects with the selected profile when Windows starts, '
+         'even if GFN Flow is closed.',
+    compare='At startup, tests the NordVPN Japan servers and connects to the fastest one. '
+            'If testing fails, it keeps the current server.',
+)
+
 
 class VpnPanel:
     def __init__(self, picker):
@@ -74,7 +84,13 @@ class VpnPanel:
         for label, combo in (('VPN provider', self.provider), ('VPN country', self.country.button)):
             title = picker.label(label)
             title.set_mnemonic_widget(combo)
-            self.root.pack_start(title, False, False, 0)
+            if label == 'VPN provider':
+                heading = Gtk.Box(spacing=2)
+                heading.pack_start(title, False, False, 0)
+                heading.pack_start(self.info_button('VPN profiles', VPN_INFO['profiles']), False, False, 0)
+                self.root.pack_start(heading, False, False, 0)
+            else:
+                self.root.pack_start(title, False, False, 0)
             self.root.pack_start(combo, False, False, 0)
         picker.localizer.bind(self.provider, 'accessible-name', 'VPN provider')
         self.provider.connect('changed', self.profile_changed)
@@ -92,7 +108,8 @@ class VpnPanel:
         self.boot_auto.set_valign(Gtk.Align.CENTER)
         boot_label.set_mnemonic_widget(self.boot_auto)
         picker.localizer.bind(self.boot_auto, 'accessible-name', 'Connect VPN after restart')
-        boot_row.pack_start(boot_label, True, True, 0)
+        boot_row.pack_start(boot_label, False, False, 0)
+        boot_row.pack_start(self.info_button('Connect VPN after restart', VPN_INFO['boot']), False, False, 0)
         boot_row.pack_end(self.boot_auto, False, False, 0)
         self.root.pack_start(boot_row, False, False, 0)
         self.boot_help = picker.label('', 'muted', localize=False)
@@ -106,7 +123,9 @@ class VpnPanel:
         self.boot_compare.set_valign(Gtk.Align.CENTER)
         compare_label.set_mnemonic_widget(self.boot_compare)
         picker.localizer.bind(self.boot_compare, 'accessible-name', 'Compare VPN servers at startup')
-        compare_row.pack_start(compare_label, True, True, 0)
+        compare_row.pack_start(compare_label, False, False, 0)
+        compare_row.pack_start(self.info_button('Compare VPN servers at startup', VPN_INFO['compare']),
+                               False, False, 0)
         compare_row.pack_end(self.boot_compare, False, False, 0)
         self.compare_group.pack_start(compare_row, False, False, 0)
         self.compare_help = picker.label('', 'muted', localize=False)
@@ -121,6 +140,11 @@ class VpnPanel:
         self.guide.set_halign(Gtk.Align.START)
         self.guide.set_no_show_all(True)
         self.root.pack_start(self.guide, False, False, 0)
+
+    def info_button(self, title, detail):
+        button = self.picker.help_button(title, detail)
+        button.set_valign(self.picker.Gtk.Align.CENTER)
+        return button
 
     def selection(self):
         return {'provider': self.provider.get_active_id(), 'country': self.country.get_active_id()}

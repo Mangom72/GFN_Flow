@@ -497,5 +497,16 @@
   "Repeat {repeat} of {repeats}.": "반복 {repeat}/{repeats}.",
   "{elapsed} elapsed. {percent}% complete ({done}/{total}).": "{elapsed} 경과. {percent}% 완료 ({done}/{total}).",
   "{completed} repeats complete. Action {step} of {total}.": "반복 {completed}회 완료. 동작 {step}/{total}.",
-  "Press F9 to stop playback.": "재생을 중지하려면 F9를 누르십시오."
+  "Press F9 to stop playback.": "재생을 중지하려면 F9를 누르십시오.",
+  "VPN profiles": "VPN 프로필",
+  "Slides between pages in this popup. Off: pages switch instantly.": "팝업 안에서 화면이 미끄러지듯 넘어갑니다. 끄면 바로 바뀝니다.",
+  "Size of this F9 popup. Compact suits small screens; Large shows more macros at once.": "F9 팝업 창의 크기입니다. 작게는 작은 화면에, 크게는 매크로를 한 번에 더 많이 보여줍니다.",
+  "When F9 opens this popup. Always: in any app. GeForce NOW running: while GFN is open. GeForce NOW focused: only while the GFN window is selected. GFN game running: while a game is detected in GFN.": "F9로 이 팝업을 열 수 있는 때입니다. 항상: 어떤 앱에서든. GFN 실행 중: GFN이 켜져 있을 때. GFN 창에 포커스: GFN 창이 선택되어 있을 때만. GFN 게임 실행 중: GFN에서 게임이 감지됐을 때.",
+  "The first F9 in each game session runs that game's login macro instead of opening this popup, and asks for the account if there are several. It runs only while the game is focused. Off: F9 always opens the popup.": "게임 세션마다 첫 F9는 팝업 대신 그 게임의 로그인 매크로를 실행합니다. 계정이 여러 개면 고르도록 묻습니다. 게임 창이 선택되어 있을 때만 실행됩니다. 끄면 F9는 항상 팝업을 엽니다.",
+  "When a normal macro finishes successfully, this popup opens again so you can run the next one. Login macros never reopen it.": "일반 매크로가 성공적으로 끝나면 다음 매크로를 바로 고를 수 있게 팝업이 다시 열립니다. 로그인 매크로 후에는 열리지 않습니다.",
+  "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 idle minutes. It waits while you are playing. On: if GFN is in the background, it switches to GFN for under a second, moves the mouse, then switches back. Off: it works only while GFN is focused.": "GFN은 약 8분 동안 입력이 없으면 연결을 끊기 때문에, 자리 비움 방지는 5분마다 마우스를 살짝 움직입니다. 플레이 중에는 기다립니다. 켜기: GFN이 뒤에 있으면 1초도 안 되게 GFN으로 전환해 마우스를 움직인 뒤 원래 창으로 돌아옵니다. 끄기: GFN 창이 선택되어 있을 때만 동작합니다.",
+  "Global keys that work in any app, including GFN. Open / stop macros: opens this popup or stops a running macro. VPN on / off: connects or disconnects the VPN. Toggle hotspot: turns Windows Mobile Hotspot on or off.": "GFN을 포함한 어떤 앱에서든 작동하는 전역 단축키입니다. 매크로 열기 / 중지: 팝업을 열거나 실행 중인 매크로를 멈춥니다. VPN 연결 / 해제: VPN을 켜거나 끕니다. 핫스팟 켜기 / 끄기: Windows 모바일 핫스팟을 켜거나 끕니다.",
+  "Pick a provider and country, then import its WireGuard .conf file (Get a WireGuard file shows where to download it). Use profile makes it the VPN that the VPN button and shortcut connect to.": "제공업체와 국가를 고른 뒤 WireGuard .conf 파일을 가져옵니다(받는 곳은 \"WireGuard 파일 받는 방법\"에 있습니다). \"이 프로필 사용\"을 누르면 VPN 버튼과 단축키가 이 프로필로 연결합니다.",
+  "The VPN service connects with the selected profile when Windows starts, even if GFN Flow is closed.": "GFN Flow가 꺼져 있어도 Windows가 시작될 때 VPN 서비스가 선택한 프로필로 연결합니다.",
+  "At startup, tests the NordVPN Japan servers and connects to the fastest one. If testing fails, it keeps the current server.": "시작할 때 NordVPN 일본 서버들을 테스트해 가장 빠른 서버로 연결합니다. 테스트에 실패하면 현재 서버를 유지합니다."
 }

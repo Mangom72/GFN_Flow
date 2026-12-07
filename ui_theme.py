@@ -60,6 +60,8 @@ button.danger { color: %(danger)s; }
 button.danger:hover { background: #422a30; }
 button.danger:disabled { color: #777780; background: transparent; }
 button.secondary { background: %(raised)s; }
+button.info { padding: 2px; color: %(muted)s; }
+button.info:hover { color: %(text)s; }
 button.tool-active { color: %(success)s; background: %(raised)s; }
 entry, spinbutton { min-height: 22px; padding: 4px 8px; color: %(text)s; background: %(surface)s;
   border: 1px solid %(line)s; border-radius: 5px; box-shadow: none; }

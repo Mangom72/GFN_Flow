@@ -6,6 +6,27 @@ from preferences import DEFAULT_SHORTCUTS, F9_SCOPES, shortcut_error, shortcut_l
 
 SHORTCUT_TITLES = dict(picker='Open / stop macros', vpn='VPN on / off', hotspot='Toggle hotspot')
 
+# Hover (i) explanations: how each setting works, in one or two short lines.
+INFO = {
+    'Page animations': 'Slides between pages in this popup. Off: pages switch instantly.',
+    'Widget size': 'Size of this F9 popup. Compact suits small screens; Large shows more macros at once.',
+    'Open the picker': 'When F9 opens this popup. Always: in any app. GeForce NOW running: while GFN is open. '
+                       'GeForce NOW focused: only while the GFN window is selected. '
+                       'GFN game running: while a game is detected in GFN.',
+    'Run login macro on first F9': "The first F9 in each game session runs that game's login macro instead of "
+                                   'opening this popup, and asks for the account if there are several. '
+                                   'It runs only while the game is focused. Off: F9 always opens the popup.',
+    'Reopen picker after normal macros': 'When a normal macro finishes successfully, this popup opens again '
+                                         'so you can run the next one. Login macros never reopen it.',
+    'Keep GFN alive in the background': 'Anti-AFK moves the mouse slightly every 5 minutes, because GFN '
+                                        'disconnects after about 8 idle minutes. It waits while you are playing. '
+                                        'On: if GFN is in the background, it switches to GFN for under a second, '
+                                        'moves the mouse, then switches back. Off: it works only while GFN is focused.',
+    'Shortcuts': 'Global keys that work in any app, including GFN. Open / stop macros: opens this popup or '
+                 'stops a running macro. VPN on / off: connects or disconnects the VPN. '
+                 'Toggle hotspot: turns Windows Mobile Hotspot on or off.',
+}
+
 
 class ShortcutSettings:
     def __init__(self, picker):
@@ -16,7 +37,13 @@ class ShortcutSettings:
         self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.root.get_style_context().add_class('context-bar')
         self.root.set_margin_top(12)
-        self.root.pack_start(picker.label('Shortcuts', 'section'), False, False, 0)
+        header = Gtk.Box(spacing=2)
+        header.pack_start(picker.label('Shortcuts', 'section'), False, False, 0)
+        if sys.platform == 'win32':
+            info = picker.help_button('Shortcuts', INFO['Shortcuts'])
+            info.set_valign(Gtk.Align.CENTER)
+            header.pack_start(info, False, False, 0)
+        self.root.pack_start(header, False, False, 0)
         self.buttons = {}
         self.windows = sys.platform == 'win32'
         for action, title in SHORTCUT_TITLES.items():
@@ -132,6 +159,7 @@ class SettingsPage:
     def __init__(self, picker):
         self.picker = picker
         self.updating = False
+        self.info = {}
         Gtk = picker.Gtk
         self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.root.get_style_context().add_class('panel')
@@ -151,12 +179,21 @@ class SettingsPage:
         self.root.pack_start(scroll, True, True, 0)
         content.pack_start(picker.label('Appearance', 'section'), False, False, 0)
 
-        def row(title, control, vertical=False):
+        def row(title, control, vertical=False, info=None):
             orientation = Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL
             box = Gtk.Box(orientation=orientation, spacing=4 if vertical else 12)
             name = picker.label(title)
             name.set_mnemonic_widget(control)
-            box.pack_start(name, True, True, 0)
+            if info:
+                heading = Gtk.Box(spacing=2)
+                heading.pack_start(name, False, False, 0)
+                button = picker.help_button(title, info)
+                button.set_valign(Gtk.Align.CENTER)
+                heading.pack_start(button, False, False, 0)
+                self.info[title] = button
+                box.pack_start(heading, True, True, 0)
+            else:
+                box.pack_start(name, True, True, 0)
             control.set_valign(Gtk.Align.CENTER)
             control.get_accessible().set_name(title)
             box.pack_end(control, False, False, 0)
@@ -169,12 +206,12 @@ class SettingsPage:
         row('Language', self.language)
         self.animations = Gtk.Switch()
         self.animations.set_active(picker.preferences.data['animations'])
-        row('Page animations', self.animations)
+        row('Page animations', self.animations, info=INFO['Page animations'])
         self.size = Gtk.ComboBoxText()
         for identity, title in [('compact', 'Compact'), ('standard', 'Standard'), ('large', 'Large')]:
             self.size.append(identity, title)
         self.size.set_active_id(picker.preferences.data['size'])
-        row('Widget size', self.size)
+        row('Widget size', self.size, info=INFO['Widget size'])
 
         section = picker.label('F9 behavior', 'section')
         section.get_style_context().add_class('context-bar')
@@ -184,14 +221,14 @@ class SettingsPage:
         for identity, label in F9_SCOPES.items():
             self.f9_scope.append(identity, label)
         self.f9_scope.set_active_id(picker.preferences.data['f9_scope'])
-        row('Open the picker', self.f9_scope, vertical=True)
+        row('Open the picker', self.f9_scope, vertical=True, info=INFO['Open the picker'])
         self.first_f9 = Gtk.Switch()
         self.first_f9.set_active(picker.preferences.data['first_f9'])
-        row('Run login macro on first F9', self.first_f9)
-        content.pack_start(picker.label('Login runs only while its game is focused.', 'muted'), False, False, 0)
+        row('Run login macro on first F9', self.first_f9, info=INFO['Run login macro on first F9'])
         self.reopen_after_macro = Gtk.Switch()
         self.reopen_after_macro.set_active(picker.preferences.data['reopen_after_macro'])
-        row('Reopen picker after normal macros', self.reopen_after_macro)
+        row('Reopen picker after normal macros', self.reopen_after_macro,
+            info=INFO['Reopen picker after normal macros'])
 
         self.afk_background = None
         if sys.platform == 'win32':
@@ -201,12 +238,8 @@ class SettingsPage:
             content.pack_start(section, False, False, 0)
             self.afk_background = Gtk.Switch()
             self.afk_background.set_active(picker.preferences.data['afk_background'])
-            row('Keep GFN alive in the background', self.afk_background)
-            hint = picker.label('Every 5 minutes, briefly switches to GeForce NOW to move the mouse, '
-                                'then switches back. Off: only works while GFN is focused.', 'muted')
-            hint.set_line_wrap(True)
-            hint.set_xalign(0)
-            content.pack_start(hint, False, False, 0)
+            row('Keep GFN alive in the background', self.afk_background,
+                info=INFO['Keep GFN alive in the background'])
 
         self.shortcuts = ShortcutSettings(picker)
         from ui_vpn import VpnPanel

@@ -873,7 +873,7 @@ class Picker:
                  'Discard recording': 'edit-undo-symbolic',
                  'Full login': 'media-skip-forward-symbolic',
                  'Toggle anti-AFK': 'input-mouse-symbolic', 'Calibrate login': 'find-location-symbolic',
-                 'VPN': 'network-vpn-symbolic', 'Information': 'dialog-information-symbolic',
+                 'VPN': 'network-vpn-symbolic', 'Information': 'help-about-symbolic',
                  'Force restart GeForce NOW': 'view-refresh-symbolic',
                  'Back to actions': 'go-previous-symbolic', 'Arm recording': 'media-record-symbolic',
                  'Import': 'document-open-symbolic', 'Export': 'document-save-as-symbolic',
@@ -896,9 +896,15 @@ class Picker:
         return button
 
     def help_button(self, title, detail):
+        """An (i) button: hovering shows the explanation, clicking pins it in a popover."""
         button = self.button('Information', lambda: show())
-        button.get_accessible().set_name(title)
-        button.set_tooltip_text(title)
+        button.get_style_context().add_class('info')
+        self.localizer.bind(button, 'accessible-name', title)
+        if callable(detail):
+            button.set_tooltip_text(title)
+        else:
+            self.localizer.bind(button, 'tooltip-text', detail)
+            self.localizer.bind(button, 'accessible-description', detail)
         def show():
             popup = self.Gtk.Popover.new(button)
             content = self.label(detail() if callable(detail) else detail, 'muted')

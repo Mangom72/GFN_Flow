@@ -409,6 +409,34 @@ class SettingsUiTests(unittest.TestCase):
         self.assertFalse(Preferences(self.picker.preferences.path).data['afk_background'])
         self.assertFalse(self.picker.preferences.data['afk_background'])
 
+    def test_settings_explain_on_hover_and_translate(self):
+        from ui_settings import INFO
+        page = self.picker.settings_page
+        expected = {title for title in INFO if title != 'Shortcuts'}
+        if sys.platform != 'win32':
+            expected.discard('Keep GFN alive in the background')
+        self.assertEqual(set(page.info), expected)
+        button = page.info['Run login macro on first F9']
+        self.assertEqual(button.get_tooltip_text(), INFO['Run login macro on first F9'])
+        self.assertEqual(button.get_accessible().get_name(), 'Run login macro on first F9')
+        self.assertIn('info', button.get_style_context().list_classes())
+        page.language.set_active_id('ko')
+        self.assertIn('로그인 매크로', button.get_tooltip_text())
+        self.assertEqual(button.get_accessible().get_name(), '첫 F9에 로그인 매크로 실행')
+
+    def test_every_info_text_has_korean(self):
+        from ui_localization import KO
+        from ui_settings import INFO
+        from ui_vpn import VPN_INFO
+        for text in [*INFO.values(), *VPN_INFO.values()]:
+            self.assertIn(text, KO)
+
+    def test_existing_help_buttons_show_their_detail_on_hover(self):
+        button = self.picker.help_button('Import / export information', 'Exports include actions.')
+        self.assertEqual(button.get_tooltip_text(), 'Exports include actions.')
+        status = self.picker.help_button('Status and shortcuts', lambda: 'dynamic')
+        self.assertEqual(status.get_tooltip_text(), 'Status and shortcuts')
+
     def test_wheel_never_changes_number_dropdown_or_entry_and_scrolls_page(self):
         self.picker.leave_settings()
         self.manager.editor.get_children()[0].set_current_page(0)
