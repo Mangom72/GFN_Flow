@@ -401,6 +401,14 @@ class SettingsUiTests(unittest.TestCase):
             page.f9_scope.set_active_id('focused')
         self.assertEqual(page.f9_scope.get_active_id(), 'game')
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows-only anti-AFK switch')
+    def test_background_anti_afk_switch_defaults_on_and_persists(self):
+        page = self.picker.settings_page
+        self.assertTrue(page.afk_background.get_active())
+        page.afk_background.set_active(False)
+        self.assertFalse(Preferences(self.picker.preferences.path).data['afk_background'])
+        self.assertFalse(self.picker.preferences.data['afk_background'])
+
     def test_wheel_never_changes_number_dropdown_or_entry_and_scrolls_page(self):
         self.picker.leave_settings()
         self.manager.editor.get_children()[0].set_current_page(0)

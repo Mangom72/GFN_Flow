@@ -142,6 +142,12 @@ def _inside(window, x, y):
     return window.x+20 < x < window.x+window.width-20 and window.y+20 < y < window.y+window.height-20
 
 
+def background_allowed(picker):
+    """The user can turn off the brief focus switch; then anti-AFK waits for GFN focus."""
+    preferences = getattr(picker, 'preferences', None)
+    return preferences is None or preferences.data.get('afk_background', True)
+
+
 def maybe_afk(picker, now):
     global _afk_due
     if _afk_due is None or _afk_switching:
@@ -171,6 +177,10 @@ def maybe_afk(picker, now):
         games = all_windows(include_minimized=True)
         if not games:
             _afk_due = None
+            return
+        if not background_allowed(picker):
+            # Nudge soon after the user returns to GFN instead of switching focus.
+            _afk_due = now + AFK_RETRY
             return
         target = games[0]
     if idle < AFK_QUIET_MS:
@@ -268,7 +278,8 @@ def show_afk(picker, window, now, calibrating=False):
         from ui_afk import AfkWidget
         widget = picker.afk_widget = AfkWidget(picker)
     started = _afk_started if _afk_started is not None else now
-    widget.set_state(game, now - started, _afk_due - now, not focused)
+    mode = 'focused' if focused else 'background' if background_allowed(picker) else 'paused'
+    widget.set_state(game, now - started, _afk_due - now, mode)
 
 
 def monitor_vpn(picker, window):

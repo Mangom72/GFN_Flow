@@ -193,6 +193,21 @@ class SettingsPage:
         self.reopen_after_macro.set_active(picker.preferences.data['reopen_after_macro'])
         row('Reopen picker after normal macros', self.reopen_after_macro)
 
+        self.afk_background = None
+        if sys.platform == 'win32':
+            section = picker.label('Anti-AFK', 'section')
+            section.get_style_context().add_class('context-bar')
+            section.set_margin_top(8)
+            content.pack_start(section, False, False, 0)
+            self.afk_background = Gtk.Switch()
+            self.afk_background.set_active(picker.preferences.data['afk_background'])
+            row('Keep GFN alive in the background', self.afk_background)
+            hint = picker.label('Every 5 minutes, briefly switches to GeForce NOW to move the mouse, '
+                                'then switches back. Off: only works while GFN is focused.', 'muted')
+            hint.set_line_wrap(True)
+            hint.set_xalign(0)
+            content.pack_start(hint, False, False, 0)
+
         self.shortcuts = ShortcutSettings(picker)
         from ui_vpn import VpnPanel
         self.vpn = VpnPanel(picker)
@@ -206,6 +221,8 @@ class SettingsPage:
         self.root.pack_end(saved, False, False, 0)
         self.controls = dict(language=self.language, size=self.size, animations=self.animations,
                              f9_scope=self.f9_scope, first_f9=self.first_f9, reopen_after_macro=self.reopen_after_macro)
+        if self.afk_background is not None:
+            self.controls['afk_background'] = self.afk_background
         for key, control in self.controls.items():
             if isinstance(control, Gtk.Switch):
                 control.connect('notify::active', lambda widget, _, key=key: self.change(key, widget.get_active()))

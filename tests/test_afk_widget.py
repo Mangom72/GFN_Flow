@@ -25,7 +25,7 @@ class AfkWidgetTests(unittest.TestCase):
         self.hud = AfkWidget(self.picker)
 
     def test_shows_running_time_and_countdown_to_next_input(self):
-        self.hud.set_state(self.game, 75, 161, False)
+        self.hud.set_state(self.game, 75, 161, 'focused')
         self.assertTrue(self.hud.window.get_visible())
         self.assertEqual(self.hud.clock.get_text(), '01:15')
         self.assertEqual(self.hud.count.get_text(), 'Anti-AFK on')
@@ -35,20 +35,22 @@ class AfkWidgetTests(unittest.TestCase):
 
     def test_background_state_and_korean_text(self):
         self.picker.localizer.set_language('ko')
-        self.hud.set_state(self.game, 5, -3, True)
+        self.hud.set_state(self.game, 5, -3, 'background')
         self.assertEqual(self.hud.count.get_text(), '자리 비움 방지 켜짐')
         self.assertEqual(self.hud.latest.get_text(), '다음 입력까지 00:00 · 백그라운드')
-        self.hud.set_state(self.game, 6, 30, False)
+        self.hud.set_state(self.game, 6, 30, 'focused')
         self.assertEqual(self.hud.latest.get_text(), '다음 입력까지 00:30')
+        self.hud.set_state(self.game, 7, 30, 'paused')
+        self.assertEqual(self.hud.latest.get_text(), '일시 정지 · GFN 창을 선택하세요')
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Win32 adapters')
 class AfkTickTests(unittest.TestCase):
-    def picker(self, popup=False, other_hud=False):
+    def picker(self, popup=False, other_hud=False, background=True):
         hud = SimpleNamespace(window=SimpleNamespace(get_visible=lambda: other_hud))
         return SimpleNamespace(window=SimpleNamespace(get_visible=lambda: popup),
                                recording_widget=None, playback_widget=hud, calibration_widget=None,
-                               afk_widget=Mock())
+                               afk_widget=Mock(), preferences=SimpleNamespace(data=dict(afk_background=background)))
 
     def run_show(self, picker, due=200, started=100, focused=True, calibrating=False):
         import windows_tools as tools
@@ -62,12 +64,15 @@ class AfkTickTests(unittest.TestCase):
     def test_shown_with_running_time_and_countdown_while_active(self):
         picker = self.picker()
         game = self.run_show(picker)
-        picker.afk_widget.set_state.assert_called_once_with(game, 20, 80, False)
+        picker.afk_widget.set_state.assert_called_once_with(game, 20, 80, 'focused')
 
-    def test_background_flag_when_gfn_is_not_focused(self):
+    def test_background_or_paused_mode_when_gfn_is_not_focused(self):
         picker = self.picker()
         self.run_show(picker, focused=False)
-        self.assertTrue(picker.afk_widget.set_state.call_args.args[3])
+        self.assertEqual(picker.afk_widget.set_state.call_args.args[3], 'background')
+        picker = self.picker(background=False)
+        self.run_show(picker, focused=False)
+        self.assertEqual(picker.afk_widget.set_state.call_args.args[3], 'paused')
 
     def test_hidden_when_off_or_covered(self):
         for kwargs, picker in [(dict(due=None), self.picker()), ({}, self.picker(popup=True)),
@@ -133,6 +138,13 @@ class AfkNudgeTests(unittest.TestCase):
         brief, _ = self.run_maybe(idle=300)
         self.assertEqual(self.tools._afk_due, 500 + self.tools.AFK_RETRY)
         brief.assert_not_called()
+
+    def test_background_setting_off_waits_for_gfn_focus_without_switching(self):
+        self.picker.preferences = SimpleNamespace(data=dict(afk_background=False))
+        brief, _ = self.run_maybe()
+        brief.assert_not_called()
+        self.assertEqual(self.tools._afk_due, 500 + self.tools.AFK_RETRY)
+        self.assertTrue(self.tools.afk_active())
 
     def test_focused_gfn_with_pointer_elsewhere_nudges_without_switching_focus(self):
         brief, _ = self.run_maybe(focused=True)
