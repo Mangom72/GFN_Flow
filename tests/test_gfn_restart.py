@@ -12,6 +12,11 @@ from auto_macro import Picker
 from gfn_tools import APP_ID, force_restart_gfn, restart_lock, gfn_running
 
 
+LINUX_ONLY = 'Flatpak restart path. On Windows force_restart_gfn() is the real restart: it would connect ' \
+             'the VPN and close the running GeForce NOW (test_windows_port covers that path with mocks).'
+
+
+@unittest.skipIf(sys.platform == 'win32', LINUX_ONLY)
 class RestartTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -140,6 +145,7 @@ class RestartTests(unittest.TestCase):
             self.assertIs(gfn_running(), expected)
 
 
+@unittest.skipIf(sys.platform == 'win32', 'Linux flock inheritance through pass_fds.')
 class VpnLockInheritanceTests(unittest.TestCase):
     def test_child_retains_lock_after_parent_leaves_until_child_exits(self):
         # A tiny owned Python fixture: no desktop, GFN, signals or networking.
