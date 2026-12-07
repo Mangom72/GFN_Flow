@@ -11,10 +11,13 @@ def category_markup(title, count):
             f'<span size="{TOKENS["meta"] * 768}" foreground="{TOKENS["muted"]}">{count}</span>')
 
 
-def macro_markup(game, count, translate=lambda value: value, muted=False):
+def macro_markup(name, count, translate=lambda value: value, muted=False, game=''):
+    """Macro name first; the second line adds the game (when the context lacks it) and the action count."""
     color = TOKENS['muted'] if muted else TOKENS['text']
     count_label = translate('{count} action' if count == 1 else '{count} actions').format(count=count)
-    return (f'<span weight="600" size="{TOKENS["name"] * 768}" foreground="{color}">{escape(game)}</span>\n'
+    if game:
+        count_label = f'{game} · {count_label}'
+    return (f'<span weight="600" size="{TOKENS["name"] * 768}" foreground="{color}">{escape(name)}</span>\n'
             f'<span size="{TOKENS["meta"] * 768}" foreground="{TOKENS["muted"]}">'
             f'{escape(count_label)}</span>')
 

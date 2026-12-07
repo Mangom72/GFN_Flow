@@ -159,7 +159,7 @@ class Picker:
         from visual_integration import VisualIntegration
         self.visual = VisualIntegration(self)
         self.message = 'Open a GFN game to run its macros, or open the library to create one.'
-        self.window = Gtk.OffscreenWindow() if preview else Gtk.Window(title='Macro Studio')
+        self.window = Gtk.OffscreenWindow() if preview else Gtk.Window(title='GFN Flow')
         self.window.set_default_size(width, -1)
         self.window.set_resizable(False)
         self.window.set_decorated(False)
@@ -231,7 +231,7 @@ class Picker:
                 })
                 GLib.timeout_add(500, self.windows_tools_tick)
                 self.tray = Gtk.StatusIcon.new_from_icon_name('input-gaming-symbolic')
-                self.tray.set_tooltip_text(f'Macro Studio · {self.shortcut_name("picker")}')
+                self.tray.set_tooltip_text(f'GFN Flow · {self.shortcut_name("picker")}')
                 self.tray.connect('activate', lambda *_: self.toggle())
                 self.tray.connect('popup-menu', self.tray_menu)
                 self.window.connect('focus-out-event', self.windows_focus_out)
@@ -244,7 +244,7 @@ class Picker:
 
     def tray_menu(self, icon, button, timestamp):
         menu = self.Gtk.Menu()
-        for label, action in [('Macro Studio', self.toggle), ('Library', self.manage),
+        for label, action in [('GFN Flow', self.toggle), ('Macro Studio', self.manage),
                               ('Settings', self.show_settings), ('Mobile Hotspot', self.hotspot_action),
                               ('Exit', self.shutdown)]:
             item = self.Gtk.MenuItem(label=self.tr(label))
@@ -513,7 +513,11 @@ class Picker:
             self.cancel_vpn_search()
         self.hide()
         if self.manager:
-            self.manager.show_library()
+            if self.manager.has_unsaved():
+                # Closing never throws away an edit; Manage macros reopens the draft.
+                self.message = 'Unsaved macro kept. Open Macro Studio to save or discard it.'
+            else:
+                self.manager.show_library()
         self.stack.set_visible_child_name('picker')
         return True
 
@@ -543,7 +547,7 @@ class Picker:
         self.update_tool_controls()
         self.update_status_button()
         if getattr(self, 'tray', None):
-            self.tray.set_tooltip_text(f'Macro Studio · {self.shortcut_name("picker")}')
+            self.tray.set_tooltip_text(f'GFN Flow · {self.shortcut_name("picker")}')
 
     def prepare_ui(self, root=None):
         root = root or self.window
@@ -861,9 +865,10 @@ class Picker:
             self.localizer.bind(label, 'label', text)
         return label
 
-    def button(self, text, callback, enabled=True, primary=False):
+    def button(self, text, callback, enabled=True, primary=False, labeled=False):
+        """Icon button when an icon is known; labeled=True keeps the text next to the icon."""
         icons = {'Close': 'window-close-symbolic', 'Manage macros': 'view-grid-symbolic',
-                 'Settings': 'preferences-system-symbolic', 'Back': 'go-previous-symbolic',
+                 'Settings': 'emblem-system-symbolic', 'Back': 'go-previous-symbolic',
                  'Find best JP server': 'system-search-symbolic',
                  'Edit': 'document-edit-symbolic', 'Duplicate': 'edit-copy-symbolic',
                  'Hide / Show': 'view-reveal-symbolic', 'Hide': 'view-conceal-symbolic',
@@ -882,7 +887,16 @@ class Picker:
                  'Add action': 'list-add-symbolic', 'Save macro': 'document-save-symbolic',
                  'Back to library': 'go-previous-symbolic', 'Back to game macros': 'go-previous-symbolic', 'Capture click position': 'find-location-symbolic'}
         icon = icons.get(text)
-        if icon and self.Gtk.IconTheme.get_default().has_icon(icon):
+        if text == 'Settings' and not self.Gtk.IconTheme.get_default().has_icon(icon):
+            icon = 'preferences-system-symbolic'
+        if icon and labeled:
+            button = self.Gtk.Button()
+            self.localizer.bind(button, 'label', text)
+            if self.Gtk.IconTheme.get_default().has_icon(icon):
+                button.set_image(self.Gtk.Image.new_from_icon_name(icon, self.Gtk.IconSize.BUTTON))
+                button.set_always_show_image(True)
+            self.localizer.bind(button, 'accessible-name', text)
+        elif icon and self.Gtk.IconTheme.get_default().has_icon(icon):
             button = self.Gtk.Button.new_from_icon_name(icon, self.Gtk.IconSize.BUTTON)
             button.set_tooltip_text(text)
             button.get_accessible().set_name(text)
@@ -1219,6 +1233,11 @@ class Picker:
         self.panel.pack_start(header, False, False, 0)
         if not self.game:
             self.panel.pack_start(self.label('No active game', 'game'), False, False, 0)
+        # Guidance and errors stay visible instead of hiding in the status tooltip.
+        self.status_line = self.label('', 'muted', localize=False)
+        self.status_line.set_no_show_all(True)
+        self.localizer.bind(self.status_line, 'render', lambda _: self.update_status_line())
+        self.panel.pack_start(self.status_line, False, False, 0)
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.quick_scroll = scroll
@@ -1250,8 +1269,10 @@ class Picker:
                 content.get_style_context().add_class('macro-row')
                 name = self.label('')
                 name._user_content = True
+                # The header already names the detected game; without one, rows add their game.
                 self.localizer.bind(name, 'render', lambda label, macro=macro: label.set_markup(
-                    macro_markup(macro['game'], len(macro['steps']), self.tr)))
+                    macro_markup(macro['name'], len(macro['steps']), self.tr,
+                                 game='' if self.game else macro['game'])))
                 name.set_line_wrap(False)
                 name.set_ellipsize(3)
                 name.set_tooltip_text(macro['name'])
@@ -1278,8 +1299,9 @@ class Picker:
         controls = Gtk.Box(spacing=8)
         controls.get_style_context().add_class('context-bar')
         controls.set_no_show_all(True)
-        play = self.button('Run', lambda: self.run_macro(self.quick_selected.macro), bool(self.game), True)
-        full = self.button('Full login', lambda: self.run_macro(self.quick_selected.macro, True), bool(self.game))
+        play = self.button('Run', lambda: self.run_macro(self.quick_selected.macro), bool(self.game), True, labeled=True)
+        full = self.button('Full login', lambda: self.run_macro(self.quick_selected.macro, True), bool(self.game),
+                           labeled=True)
         full.set_no_show_all(True)
         controls.pack_start(play, False, False, 0)
         controls.pack_start(full, False, False, 0)
@@ -1429,7 +1451,17 @@ class Picker:
             raise login.LoginError('Selected window is no longer a GFN game.')
         return active
 
+    def update_status_line(self):
+        line = getattr(self, 'status_line', None)
+        if line is None:
+            return
+        warning = self.message.startswith(('Action stopped:', 'Detection unavailable:'))
+        line.set_text(self.tr(self.message))
+        line.set_visible(bool(self.message))
+        (line.get_style_context().add_class if warning else line.get_style_context().remove_class)('error-status')
+
     def update_status_button(self):
+        self.update_status_line()
         if not hasattr(self, 'status_button'):
             return
         warning = self.message.startswith(('Action stopped:', 'Detection unavailable:'))

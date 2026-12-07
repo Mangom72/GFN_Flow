@@ -14,6 +14,8 @@ class Manager:
         self.library = picker.library
         self.Gtk = Gtk = picker.Gtk
         self.draft = None
+        self.clean_state = None
+        self.discard_armed = False
         self.fields = {}
         self.group_expanded = dict.fromkeys(dict(TYPES), True)
         self.rebuilding = False
@@ -98,9 +100,34 @@ class Manager:
         if target == 'Back to actions':
             self.record_back()
         elif target == 'Back to library':
+            if self.views.get_visible_child_name() == 'editor' and not self.confirm_leave():
+                return
             self.show_library()
         else:
             self.close()
+
+    def form_state(self):
+        if not self.draft or not hasattr(self, 'steps') or not hasattr(self, 'kind'):
+            return None
+        try:
+            return (tuple((key, entry.get_text()) for key, entry in sorted(self.fields.items())),
+                    self.kind.get_active_id(), self.auto.get_active(), self.enabled.get_active(),
+                    tuple(row[0] for row in self.steps))
+        except Exception:  # A destroyed editor has nothing left to lose.
+            return None
+
+    def has_unsaved(self):
+        return (self.views.get_visible_child_name() == 'editor' and self.clean_state is not None
+                and self.form_state() != self.clean_state)
+
+    def confirm_leave(self):
+        """True when the editor may be left. With unsaved edits the first attempt only warns."""
+        if not self.has_unsaved() or self.discard_armed:
+            self.discard_armed = False
+            return True
+        self.discard_armed = True
+        self.say('Unsaved changes. Save, or go back again to discard them.', error=True)
+        return False
 
     def hide(self):
         if self.embedded:
@@ -159,11 +186,12 @@ class Manager:
         self.tabs.set_current_page(2)
         self.views.set_visible_child_name('browse')
 
-    def flow(self, buttons):
+    def flow(self, buttons, labeled=()):
         Gtk = self.Gtk
         box = Gtk.Box(spacing=4)
         for title, callback in buttons:
-            box.pack_start(self.picker.button(title, lambda cb=callback: self.safe(cb)), False, False, 0)
+            box.pack_start(self.picker.button(title, lambda cb=callback: self.safe(cb), labeled=title in labeled),
+                           False, False, 0)
         return box
 
     def safe(self, callback):
@@ -237,7 +265,7 @@ class Manager:
         add.set_popup(popup)
         for title, kind in [('Login macro', 'login'), ('Normal macro', 'normal')]:
             def choose(_, kind=kind):
-                self.edit(new_macro(kind))
+                self.edit(self.new_draft(kind))
             item = Gtk.MenuItem(label=title)
             item.connect('activate', choose)
             popup.append(item)
@@ -424,7 +452,8 @@ class Manager:
         source = self.library.data['trash'] if self.filter.get_active() == 2 else self.library.macros
         macro = next((m for m in source if m['id'] == identity), None)
         count = len(macro['steps']) if macro else 0
-        renderer.set_property('markup', macro_markup(game, count, self.picker.tr, muted=state in ('Deleted', 'Hidden', 'Disabled')))
+        renderer.set_property('markup', macro_markup(name, count, self.picker.tr, muted=state in ('Deleted', 'Hidden', 'Disabled'),
+                                                     game=game))
         selected_model, selected = self.tree.get_selection().get_selected()
         is_selected = selected is not None and selected_model[selected][0] == identity
         renderer.set_property('cell-background-set', self.hovered == identity and not is_selected)
@@ -491,6 +520,8 @@ class Manager:
             self.tabs.set_current_page(int(key) - 1)
             return True
         if control and key.lower() == 'f':
+            if self.views.get_visible_child_name() == 'editor' and not self.confirm_leave():
+                return True
             self.show_library()
             self.search.grab_focus()
             return True
@@ -498,7 +529,7 @@ class Manager:
             if self.views.get_visible_child_name() == 'browse' and self.tabs.get_current_page() == 2:
                 self.safe(self.visual_page.new)
             else:
-                self.safe(lambda: self.edit(new_macro('normal')))
+                self.safe(lambda: self.edit(self.new_draft('normal')))
             return True
         if control and key.lower() == 's' and self.views.get_visible_child_name() == 'browse' and self.tabs.get_current_page() == 2:
             self.safe(self.visual_page.save)
@@ -573,12 +604,40 @@ class Manager:
         self.editor.pack_start(self.picker.label('Choose Edit or Add in the library.', 'muted'), False, False, 0)
         footer = Gtk.Box(spacing=4)
         footer.get_style_context().add_class('context-bar')
-        save = self.picker.button('Save macro', lambda: self.safe(self.save_draft), primary=True)
+        save = self.picker.button('Save macro', lambda: self.safe(self.save_draft), primary=True, labeled=True)
         save.set_tooltip_text('Save macro · Ctrl+S')
         save.set_no_show_all(True)
         self.save_button = save
         footer.pack_end(save, False, False, 0)
         page.pack_start(footer, False, False, 0)
+
+    def new_draft(self, kind):
+        """A new macro for the game the popup was opened over, named so it needs no typing."""
+        import re
+        from detection import game_name
+        macro = new_macro(kind)
+        game = getattr(self.picker, 'game', None)
+        if game:
+            window, profile = game
+            name, pattern = next(((n, p) for n, p in self.library.game_options(self.picker.legacy_profiles)
+                                  if re.search(p.replace('(?i)', ''), window.title, re.I)), ('', ''))
+            if not pattern:
+                name = game_name(profile.name if profile else window.title)
+                pattern = profile.title_re if profile else self.library.game_pattern(window.title)
+            macro.update(game=name, title_re=pattern)
+        macro['name'] = self.default_name(macro['kind'], macro['game'])
+        return macro
+
+    def default_name(self, kind, game):
+        if not game:
+            return self.picker.tr('New login' if kind == 'login' else 'New macro')
+        if kind == 'login':
+            return self.picker.tr('{game} login').format(game=game)
+        taken = {m['name'] for m in self.library.macros}
+        number = 1 + sum(m['game'] == game and m['kind'] == 'normal' for m in self.library.macros)
+        while (name := self.picker.tr('{game} macro {number}').format(game=game, number=number)) in taken:
+            number += 1
+        return name
 
     def field(self, title, value, key, numeric=None, secret=False):
         Gtk = self.Gtk
@@ -659,7 +718,7 @@ class Manager:
         sections.append_page(self.action_stack, Gtk.Label(label='Actions'))
         record_header = Gtk.Box(spacing=8)
         record_header.pack_start(self.picker.label('Action sequence', 'section'), True, True, 0)
-        self.record_button = self.picker.button('Record actions', self.record_setup)
+        self.record_button = self.picker.button('Record actions', self.record_setup, labeled=True)
         record_header.pack_end(self.record_button, False, False, 0)
         self.discard_record_button = self.picker.button('Discard recording', self.discard_recording)
         self.discard_record_button.set_tooltip_text('Discard recording and restore the actions from before it')
@@ -798,7 +857,8 @@ class Manager:
         self.action_error.set_no_show_all(True)
         inspector.pack_start(self.action_error, False, False, 0)
         step_toolbar = self.flow([('Add action', self.add_step), ('Capture click position', self.capture_point), ('Move up', lambda: self.move_step(-1)),
-                                 ('Move down', lambda: self.move_step(1)), ('Remove action', self.remove_step)])
+                                 ('Move down', lambda: self.move_step(1)), ('Remove action', self.remove_step)],
+                                 labeled={'Add action'})
         self.add_action_button = step_toolbar.get_children()[0]
         self.add_action_button.set_tooltip_text('Append a new action using the values above')
         self.step_buttons = step_toolbar.get_children()[2:]
@@ -826,6 +886,8 @@ class Manager:
         self.window.show_all()
         sections.set_current_page(0 if not macro['game'] else 1)
         sections.connect('notify::page', self.editor_section_changed)
+        self.discard_armed = False
+        self.clean_state = self.form_state()
 
     def editor_section_changed(self, sections, *_):
         if sections.get_current_page() != 1 and self.picker.pending_record is self:
@@ -1189,6 +1251,9 @@ class Manager:
                      steps=[row[0] for row in self.steps], source_profile='')
         if macro['kind'] == 'normal':
             macro['login_limit'] = 0
+        placeholders = {'New macro', 'New login', self.picker.tr('New macro'), self.picker.tr('New login')}
+        if macro['game'] and macro['name'] in placeholders | {''}:
+            macro['name'] = self.default_name(macro['kind'], macro['game'])
         for key, title in (('name', 'a macro name'), ('game', 'a game'), ('title_re', 'a game window title')):
             if not macro[key]:
                 raise ValueError(f'Choose or enter {title} in Settings.')
@@ -1204,6 +1269,8 @@ class Manager:
                 macro['account_key'] = store_login_secret('account', macro['user'])
             macro['user'] = ''
         self.library.put(macro)
+        self.clean_state = None
+        self.discard_armed = False
         self.record_undo = None
         self.discard_record_button.hide()
         if password:

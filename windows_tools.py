@@ -349,7 +349,7 @@ def tick(picker):
             picker.tray.set_tooltip_text(picker.tr('Login calibration {step}/{total}').format(
                 step=calibration[1], total=calibration[2]) + ' · Ctrl+Alt+Space')
         elif getattr(picker, '_calibration_hint', False):
-            picker.tray.set_tooltip_text(f'Macro Studio · {picker.shortcut_name("picker")}')
+            picker.tray.set_tooltip_text(f'GFN Flow · {picker.shortcut_name("picker")}')
         picker._calibration_hint = bool(calibration)
         if _watching_vpn:
             return

@@ -498,7 +498,7 @@ class SettingsUiTests(unittest.TestCase):
         self.picker.settings_page.language.set_active_id('ko')
         row = self.picker.quick_lists['normal'].get_row_at_index(0)
         label = row.get_child().get_children()[0]
-        self.assertEqual(label.get_text(), 'Demo\n동작 2개')
+        self.assertEqual(label.get_text(), 'Settings\nDemo · 동작 2개')
         self.assertEqual(label.get_tooltip_text(), 'Settings')
         self.assertEqual(self.library.get(macro['id'])['name'], 'Settings')
 

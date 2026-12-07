@@ -51,17 +51,21 @@ class UiTests(unittest.TestCase):
         self.assertFalse(self.manager.context_buttons['delete'].get_visible())
         self.assertFalse(self.manager.context_buttons['queue'].get_visible())
 
-    def test_row_tags_are_only_game_and_action_count_in_both_interfaces(self):
+    def test_rows_show_macro_name_then_game_and_action_count(self):
         macro = self.manager.library.macros[0]
         self.picker.render()
         label = self.picker.quick_rows.get_row_at_index(0).get_child().get_children()[0]
-        self.assertEqual(label.get_text(), 'Demo\n4 actions')
-        self.assertNotIn('login', label.get_text())
+        self.assertEqual(label.get_text(), 'Demo login\nDemo · 4 actions')
         self.assertNotIn('F9', label.get_text())
         self.assertEqual(label.get_tooltip_text(), macro['name'])
         column = self.manager.tree.get_column(0)
         column.cell_set_cell_data(self.manager.rows, self.manager.rows.get_iter('0:0'), False, False)
         self.assertEqual(column.get_cells()[1].get_property('text'), label.get_text())
+        # With a detected game the header names it, so rows drop the game.
+        self.picker.game = (login.Window('demo', 'Demo', 'GeForceNOW', 0, 0, 1920, 1080), self.profile)
+        self.picker.render()
+        label = self.picker.quick_rows.get_row_at_index(0).get_child().get_children()[0]
+        self.assertEqual(label.get_text(), 'Demo login\n4 actions')
         self.assertEqual(macro['name'], 'Demo login')
         self.assertTrue(macro['auto'])
         self.assertEqual(macro['kind'], 'login')

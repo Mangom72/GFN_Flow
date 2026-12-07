@@ -1,0 +1,111 @@
+"""Stage 1 usability: named rows, visible status, prefilled new macros, unsaved-edit guard."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from auto_macro import Picker
+from detection import login
+from macro_library import MacroLibrary, new_macro
+
+
+class UsabilityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        secrets = {}
+        for name, side_effect in [('store_secret', secrets.__setitem__), ('get_secret', secrets.__getitem__)]:
+            mock = patch.object(login, name, side_effect=side_effect)
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.profile = login.Profile('Demo', 'Demo', 'example-account', 'demo-key', 1920, 1080, ['id', 'tab', 'pw', 'enter'])
+        self.library = MacroLibrary(Path(self.tmp.name) / 'library.json', [self.profile])
+        self.picker = Picker(preview=True, library=self.library)
+        self.addCleanup(self.picker.window.destroy)
+        self.picker.legacy_profiles = self.picker.profiles = [self.profile]
+        self.picker.scan = lambda: None
+        self.game = (login.Window('demo', 'Demo', 'GeForceNOW', 0, 0, 1920, 1080), self.profile)
+
+    def studio(self):
+        self.picker.manage()
+        return self.picker.manager
+
+    def test_status_message_is_visible_under_the_header(self):
+        self.picker.message = 'Choose a macro to run for this game.'
+        self.picker.render()
+        self.assertTrue(self.picker.status_line.get_visible())
+        self.assertEqual(self.picker.status_line.get_text(), 'Choose a macro to run for this game.')
+        self.picker.message = 'Action stopped: input failed'
+        self.picker.update_status_button()
+        self.assertIn('error-status', self.picker.status_line.get_style_context().list_classes())
+        self.picker.localizer.set_language('ko')
+        self.picker.message = 'Choose a macro to run for this game.'
+        self.picker.update_status_button()
+        self.assertNotEqual(self.picker.status_line.get_text(), 'Choose a macro to run for this game.')
+        self.picker.message = ''
+        self.picker.update_status_button()
+        self.assertFalse(self.picker.status_line.get_visible())
+
+    def test_new_macro_uses_the_detected_game_and_opens_actions(self):
+        self.picker.game = self.game
+        manager = self.studio()
+        draft = manager.new_draft('normal')
+        self.assertEqual((draft['game'], draft['title_re']), ('Demo', self.profile.title_re))
+        self.assertEqual(draft['name'], 'Demo macro 1')
+        manager.edit(draft)
+        self.assertEqual(manager.editor.get_children()[0].get_current_page(), 1)
+        self.assertEqual(manager.new_draft('login')['name'], 'Demo login')
+
+    def test_new_macro_without_a_game_keeps_a_placeholder_and_save_names_it(self):
+        manager = self.studio()
+        draft = manager.new_draft('normal')
+        self.assertEqual((draft['game'], draft['name']), ('', 'New macro'))
+        draft.update(game='Demo', title_re='Demo')
+        manager.edit(draft)
+        manager.save_draft()
+        saved = self.library.get(draft['id'])
+        self.assertEqual(saved['name'], 'Demo macro 1')
+
+    def test_back_warns_once_before_discarding_unsaved_edits(self):
+        manager = self.studio()
+        macro = new_macro('normal')
+        macro.update(game='Demo', title_re='Demo')
+        manager.edit(macro)
+        manager.back()
+        self.assertEqual(manager.views.get_visible_child_name(), 'browse')  # Untouched drafts leave at once.
+        manager.edit(macro)
+        manager.fields['name'].set_text('Changed')
+        manager.back()
+        self.assertEqual(manager.views.get_visible_child_name(), 'editor')
+        self.assertIn('Unsaved changes', manager.notice.get_text())
+        manager.back()
+        self.assertEqual(manager.views.get_visible_child_name(), 'browse')
+
+    def test_close_keeps_an_unsaved_draft_for_the_next_studio_visit(self):
+        manager = self.studio()
+        macro = new_macro('normal')
+        macro.update(game='Demo', title_re='Demo')
+        manager.edit(macro)
+        manager.fields['name'].set_text('Changed')
+        self.picker.close()
+        self.assertEqual(self.picker.stack.get_visible_child_name(), 'picker')
+        self.assertIn('Unsaved macro kept', self.picker.message)
+        self.picker.manage()
+        self.assertEqual(manager.views.get_visible_child_name(), 'editor')
+        self.assertEqual(manager.fields['name'].get_text(), 'Changed')
+
+    def test_key_buttons_show_text(self):
+        self.picker.game = self.game
+        self.picker.render()
+        self.picker.quick_lists['login'].select_row(self.picker.quick_lists['login'].get_row_at_index(0))
+        labels = {button.get_label() for button in self.picker.quick_footer.get_children()[0].get_children()}
+        self.assertIn('Run', labels)
+        manager = self.studio()
+        manager.edit(manager.new_draft('normal'))
+        self.assertEqual(manager.save_button.get_label(), 'Save macro')
+        self.assertEqual(manager.record_button.get_label(), 'Record actions')
+        self.assertEqual(manager.add_action_button.get_label(), 'Add action')
+
+
+if __name__ == '__main__':
+    unittest.main()
