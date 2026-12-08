@@ -1,0 +1,24 @@
+[package]
+name = "gfn-flow"
+description = "GFN Flow: GeForce NOW macros, anti-AFK, VPN and hotspot shortcuts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "gfn-flow"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "links", "x11", "wayland"] }
+gfn-core = { path = "../core" }
+raw-window-handle = "0.6"
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+gfn-windows = { path = "../windows" }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_Graphics_Dwm", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_Services", "Win32_Security"] }
+
+[build-dependencies]
+embed-resource = "3.0.12"

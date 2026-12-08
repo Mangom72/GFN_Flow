@@ -1,0 +1,352 @@
+//! Settings: appearance, F9 behavior, anti-AFK, shortcuts and game detection. Changes save at once.
+
+use std::collections::BTreeMap;
+
+use eframe::egui::{self, RichText};
+use gfn_core::settings::{AFK_SCOPES, F9_SCOPES, REQUIRED_SHORTCUTS, SHORTCUT_ACTIONS, SIZES, default_shortcuts, shortcut_error, shortcut_label};
+use serde_json::{Value, json};
+
+use super::{DANGER, MUTED, Page, Typed, help, muted, section, typed_key};
+use crate::controller::Command;
+use crate::model::{CaptureOwner, View};
+
+const SHORTCUT_TITLES: [(&str, &str); 4] =
+    [("picker", "Open / stop macros"), ("vpn", "VPN on / off"), ("afk", "Anti-AFK on / off"), ("hotspot", "Toggle hotspot")];
+
+const INFO: [(&str, &str); 7] = [
+    ("Page animations", "Slides between pages in this popup. Off: pages switch instantly."),
+    ("Widget size", "Size of this F9 popup. Compact suits small screens; Large shows more macros at once."),
+    (
+        "Open the picker",
+        "When F9 opens this popup. Always: in any app. GeForce NOW running: while GFN is open. GeForce NOW focused: only while the GFN window is selected. GFN game running: only while a detected game runs.",
+    ),
+    (
+        "Run login macro on first F9",
+        "The first F9 in each game session runs that game's login macro instead of opening this popup. It runs only while the game is focused. Off: F9 always opens the popup.",
+    ),
+    (
+        "Reopen picker after normal macros",
+        "When a normal macro finishes successfully, this popup opens again so you can run the next one.",
+    ),
+    (
+        "Keep GFN alive",
+        "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 minutes without input. Always: briefly switches to GFN, also on another desktop. Not on another desktop: only switches to GFN on the desktop you are using. Only while GFN is in front: never switches.",
+    ),
+    (
+        "Game detection",
+        "GFN Flow remembers each GFN game it detects so you can choose it for macros. Delete a game you never want detected; it moves to the blacklist. Unblock and restore puts it back in the list; Remove only just lets it be detected again.",
+    ),
+];
+
+#[derive(Default)]
+pub struct State {
+    target: Option<String>,
+    status: String,
+    notice: String,
+    detected: Option<String>,
+    blocked: Option<String>,
+    games_status: String,
+}
+
+fn info(key: &str) -> &'static str {
+    INFO.iter().find(|(k, _)| *k == key).map(|(_, v)| *v).unwrap_or("")
+}
+
+impl State {
+    pub fn cancel_capture(&mut self) {
+        self.target = None;
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        ui.horizontal(|ui| {
+            if ui.button("←").on_hover_text(page.tr("Back")).clicked() {
+                self.leave(page);
+            }
+            super::heading(ui, page.tr("Settings"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("×").on_hover_text(page.tr("Close")).clicked() {
+                    self.target = None;
+                    page.cmd(Command::Close);
+                }
+                muted(ui, page.tr("Saved automatically"));
+            });
+        });
+        if self.target.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.leave(page);
+        }
+        if !self.notice.is_empty() {
+            ui.label(RichText::new(page.tr(&self.notice)).color(DANGER));
+        }
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            section(ui, page.tr("Appearance"));
+            self.row(ui, page, "Language", |ui, page, state| {
+                let current = page.m.settings.str("language").to_string();
+                for (value, label) in [("ko", "한국어"), ("en", "English")] {
+                    if ui.selectable_label(current == value, label).clicked() && current != value {
+                        state.change(page, "language", json!(value));
+                    }
+                }
+            });
+            self.row(ui, page, "Page animations", |ui, page, state| {
+                let mut on = page.m.settings.bool("animations");
+                if ui.checkbox(&mut on, "").changed() {
+                    state.change(page, "animations", json!(on));
+                }
+            });
+            self.row(ui, page, "Widget size", |ui, page, state| {
+                let current = page.m.settings.str("size").to_string();
+                for (value, _) in SIZES.iter().rev() {
+                    let label = page.tr(&capitalize(value));
+                    if ui.selectable_label(current == *value, label).clicked() && current != *value {
+                        state.change(page, "size", json!(value));
+                    }
+                }
+            });
+            section(ui, page.tr("F9 behavior"));
+            self.choice(ui, page, "Open the picker", "f9_scope", &F9_SCOPES);
+            self.row(ui, page, "Run login macro on first F9", |ui, page, state| {
+                let mut on = page.m.settings.bool("first_f9");
+                if ui.checkbox(&mut on, "").changed() {
+                    state.change(page, "first_f9", json!(on));
+                }
+            });
+            self.row(ui, page, "Reopen picker after normal macros", |ui, page, state| {
+                let mut on = page.m.settings.bool("reopen_after_macro");
+                if ui.checkbox(&mut on, "").changed() {
+                    state.change(page, "reopen_after_macro", json!(on));
+                }
+            });
+            section(ui, page.tr("Anti-AFK"));
+            self.choice(ui, page, "Keep GFN alive", "afk_scope", &AFK_SCOPES);
+            self.shortcuts(ui, page);
+            self.games(ui, page);
+        });
+    }
+
+    fn leave(&mut self, page: &mut Page) {
+        self.target = None;
+        page.cmd(Command::Capture(None));
+        page.cmd(Command::Show(View::Picker));
+    }
+
+    fn row(&mut self, ui: &mut egui::Ui, page: &mut Page, title: &str, control: impl FnOnce(&mut egui::Ui, &mut Page, &mut Self)) {
+        ui.horizontal(|ui| {
+            ui.label(page.tr(title));
+            let detail = info(title);
+            if !detail.is_empty() {
+                help(ui, &page.tr(detail));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| control(ui, page, self));
+        });
+    }
+
+    fn choice(&mut self, ui: &mut egui::Ui, page: &mut Page, title: &str, key: &str, options: &[(&str, &str)]) {
+        ui.horizontal(|ui| {
+            ui.label(page.tr(title));
+            help(ui, &page.tr(info(title)));
+        });
+        let current = page.m.settings.str(key).to_string();
+        for (value, label) in options {
+            if ui.radio(current == *value, page.tr(label)).clicked() && current != *value {
+                self.change(page, key, json!(value));
+            }
+        }
+    }
+
+    fn change(&mut self, page: &mut Page, key: &str, value: Value) {
+        match page.m.settings.set(key, value) {
+            Ok(()) => {
+                self.notice.clear();
+                page.cmd(Command::SettingsChanged);
+            }
+            Err(_) => self.notice = "Unable to save settings.".into(),
+        }
+    }
+
+    // ----- shortcuts -----
+
+    fn shortcuts(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        ui.horizontal(|ui| {
+            section(ui, page.tr("Shortcuts"));
+            help(
+                ui,
+                &page.tr("Global keys that work in any app, including GFN. Clear a key to leave it unassigned; Open / stop macros always needs one. Macros can have their own keys in Macro Studio."),
+            );
+        });
+        // A key arrives either from the window (unregistered keys) or from the global hotkey
+        // layer while capturing (keys this app has registered).
+        if let Some(target) = self.target.clone() {
+            if let Some(chord) = page.m.captured.take() {
+                self.capture(page, &target, chord);
+            } else if let Some(typed) = typed_key(ui) {
+                match typed {
+                    Typed::Chord(chord) => self.capture(page, &target, chord),
+                    Typed::Cancel => self.stop(page),
+                    Typed::Clear => {
+                        if REQUIRED_SHORTCUTS.contains(&target.as_str()) {
+                            self.status = "Open / stop macros always needs a shortcut.".into();
+                        } else {
+                            self.save(page, &target, String::new());
+                        }
+                    }
+                    Typed::Other => self.status = "Use F1–F12 with optional Ctrl, Alt or Shift. Esc cancels.".into(),
+                }
+            }
+        }
+        for (action, title) in SHORTCUT_TITLES {
+            ui.horizontal(|ui| {
+                ui.label(page.tr(title));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let key = page.m.shortcut_name(action);
+                    if !REQUIRED_SHORTCUTS.contains(&action)
+                        && !key.is_empty()
+                        && ui.button("×").on_hover_text(page.tr("Clear shortcut")).clicked()
+                    {
+                        self.save(page, action, String::new());
+                    }
+                    let waiting = self.target.as_deref() == Some(action);
+                    let label = if waiting {
+                        page.tr("Press a key…")
+                    } else if key.is_empty() {
+                        page.tr("Not set")
+                    } else {
+                        key
+                    };
+                    if ui.selectable_label(waiting, label).clicked() {
+                        if waiting {
+                            self.stop(page);
+                        } else {
+                            self.target = Some(action.to_string());
+                            self.status = "Use F1–F12 with optional Ctrl, Alt or Shift. Esc cancels.".into();
+                            page.cmd(Command::Capture(Some(CaptureOwner::Settings(action.to_string()))));
+                        }
+                    }
+                });
+            });
+        }
+        muted(ui, page.tr("Select a shortcut, then press the new key. Backspace clears it."));
+        let warning = if page.m.startup_warning && self.status.is_empty() {
+            "Saved shortcuts were unavailable at startup. Check the current shortcuts.".to_string()
+        } else {
+            self.status.clone()
+        };
+        if !warning.is_empty() {
+            ui.label(RichText::new(page.tr(&warning)).color(MUTED));
+        }
+        if ui.button(page.tr("Restore default shortcuts")).clicked() {
+            self.apply(page, default_shortcuts());
+        }
+    }
+
+    fn stop(&mut self, page: &mut Page) {
+        self.target = None;
+        self.status.clear();
+        page.cmd(Command::Capture(None));
+    }
+
+    fn capture(&mut self, page: &mut Page, target: &str, chord: (u32, u32)) {
+        let (modifiers, key) = chord;
+        let candidate = if modifiers <= 7 && (0x70..=0x7b).contains(&key) { shortcut_label(chord) } else { String::new() };
+        if let Some(error) = shortcut_error(target, &candidate) {
+            self.status = error.into();
+            return;
+        }
+        let taken = SHORTCUT_ACTIONS.iter().any(|(action, _)| *action != target && page.m.shortcut_name(action) == candidate);
+        if taken {
+            self.status = "Choose a different shortcut for each action.".into();
+            return;
+        }
+        if let Some(m) = page.m.library.macro_using(&candidate) {
+            self.status = gfn_core::i18n::format(
+                &page.tr("Macro \"{name}\" already uses that key. Clear it in Macro Studio first."),
+                &[("name", &m.name)],
+            );
+            return;
+        }
+        self.save(page, target, candidate);
+    }
+
+    fn save(&mut self, page: &mut Page, action: &str, label: String) {
+        let mut shortcuts: BTreeMap<String, String> =
+            SHORTCUT_ACTIONS.iter().map(|(a, _)| (a.to_string(), page.m.shortcut_name(a))).collect();
+        shortcuts.insert(action.to_string(), label);
+        self.apply(page, shortcuts);
+    }
+
+    fn apply(&mut self, page: &mut Page, shortcuts: BTreeMap<String, String>) {
+        if let Err(error) = page.m.settings.set_shortcuts(&shortcuts) {
+            self.status = error.to_string();
+            return;
+        }
+        page.m.startup_warning = false;
+        page.cmd(Command::SetShortcuts(shortcuts));
+        self.stop(page);
+    }
+
+    // ----- game detection -----
+
+    fn games(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        ui.horizontal(|ui| {
+            section(ui, page.tr("Game detection"));
+            help(ui, &page.tr(info("Game detection")));
+        });
+        let names = |games: &[gfn_core::library::GameEntry]| {
+            let mut names: Vec<String> = games.iter().map(|g| g.name.clone()).collect();
+            names.sort_by_key(|n| n.to_lowercase());
+            names.dedup_by_key(|n| n.to_lowercase());
+            names
+        };
+        let detected = names(page.m.library.games());
+        let blocked = names(page.m.library.blacklist());
+        muted(ui, page.tr("Detected games"));
+        list(ui, "detected", &detected, &mut self.detected, &page.tr("No detected games yet."));
+        let idle = !page.m.busy;
+        if ui.add_enabled(idle && self.detected.is_some(), egui::Button::new(page.tr("Delete detected game"))).clicked()
+            && let Some(name) = self.detected.take() {
+                self.games_status = match page.m.library.move_game(&name, false, false) {
+                    Ok(()) => "Game added to the blacklist.".into(),
+                    Err(error) => error.to_string(),
+                };
+                page.cmd(Command::LibraryChanged);
+            }
+        muted(ui, page.tr("Blacklist"));
+        list(ui, "blocked", &blocked, &mut self.blocked, &page.tr("No blocked games."));
+        ui.horizontal(|ui| {
+            for (title, restore) in [("Unblock and restore", true), ("Remove only", false)] {
+                if ui.add_enabled(idle && self.blocked.is_some(), egui::Button::new(page.tr(title))).clicked()
+                    && let Some(name) = self.blocked.take() {
+                        self.games_status = match page.m.library.move_game(&name, true, restore) {
+                            Ok(()) if restore => "Game restored.".into(),
+                            Ok(()) => "Game removed from the blacklist.".into(),
+                            Err(error) => error.to_string(),
+                        };
+                        page.cmd(Command::LibraryChanged);
+                    }
+            }
+        });
+        if !self.games_status.is_empty() {
+            muted(ui, page.tr(&self.games_status));
+        }
+    }
+}
+
+fn list(ui: &mut egui::Ui, id: &str, names: &[String], selected: &mut Option<String>, empty: &str) {
+    egui::Frame::new().fill(super::BACKGROUND).corner_radius(6).inner_margin(4).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt(id).max_height(140.0).auto_shrink([false, true]).show(ui, |ui| {
+            if names.is_empty() {
+                muted(ui, empty);
+            }
+            for name in names {
+                let on = selected.as_ref() == Some(name);
+                if ui.add_sized([ui.available_width(), 26.0], egui::Button::selectable(on, name.as_str())).clicked() {
+                    *selected = if on { None } else { Some(name.clone()) };
+                }
+            }
+        });
+    });
+}
+
+fn capitalize(value: &str) -> String {
+    let mut chars = value.chars();
+    chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+}

@@ -151,13 +151,12 @@ impl Settings {
         {
             for (key, value) in &stored {
                 let mut value = value.clone();
-                if key == "first_f9" {
-                    if let Some(old @ ("login" | "full" | "picker")) = value.as_str() {
+                if key == "first_f9"
+                    && let Some(old @ ("login" | "full" | "picker")) = value.as_str() {
                         value = Value::Bool(old != "picker");
                     }
-                }
-                if key == "shortcuts" {
-                    if let Value::Object(stored_keys) = &value {
+                if key == "shortcuts"
+                    && let Value::Object(stored_keys) = &value {
                         // Actions added later start with their default instead of resetting all keys.
                         let filled: Map<String, Value> = SHORTCUT_ACTIONS
                             .iter()
@@ -167,7 +166,6 @@ impl Settings {
                             .collect();
                         value = Value::Object(filled);
                     }
-                }
                 if valid(key, &value) {
                     data.insert(key.clone(), value);
                 } else if !defaults().contains_key(key) {

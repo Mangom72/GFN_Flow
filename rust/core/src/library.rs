@@ -787,7 +787,7 @@ impl Library {
             || self.source_profiles.iter().any(|p| p.name == m.source_profile && !p.user.is_empty())
     }
 
-    fn store_secret(secrets: &dyn Secrets, kind: &str, value: &str) -> Result<String> {
+    pub fn store_secret(secrets: &dyn Secrets, kind: &str, value: &str) -> Result<String> {
         let key = format!("auto-macro-{}-{kind}", new_id());
         secrets.store(&key, value)?;
         Ok(key)

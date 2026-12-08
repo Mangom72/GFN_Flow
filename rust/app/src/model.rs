@@ -1,0 +1,180 @@
+//! State shared by the controller thread and the UI.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use gfn_core::detection::{Game, Sessions, game_name};
+use gfn_core::history::History;
+use gfn_core::i18n;
+use gfn_core::library::Library;
+use gfn_core::profiles::{LegacyProfiles, Profile};
+use gfn_core::settings::{Chord, Settings};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Picker,
+    Studio,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+impl Outcome {
+    pub fn history_status(self) -> &'static str {
+        match self {
+            Outcome::Completed => "Completed",
+            Outcome::Cancelled => "Cancelled",
+            Outcome::Failed => "Failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Playback {
+    pub running: bool,
+    pub id: String,
+    pub name: String,
+    pub step: usize,
+    pub total: usize,
+    pub repeat: i64,
+    pub repeats: i64,
+    pub action: &'static str,
+    pub started: Instant,
+    pub completed: u64,
+    pub outcome: Option<Outcome>,
+    pub finished_at: Option<Instant>,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Playback {
+            running: false,
+            id: String::new(),
+            name: String::new(),
+            step: 0,
+            total: 0,
+            repeat: 1,
+            repeats: 1,
+            action: "",
+            started: Instant::now(),
+            completed: 0,
+            outcome: None,
+            finished_at: None,
+        }
+    }
+}
+
+/// Who is waiting for a captured shortcut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaptureOwner {
+    Settings(String),
+    Macro,
+}
+
+/// A login macro with several accounts asks which one to use.
+#[derive(Debug, Clone)]
+pub struct LoginChoice {
+    pub macro_id: String,
+    pub full: bool,
+    pub choices: Vec<(String, String)>,
+}
+
+pub struct Model {
+    pub settings: Settings,
+    pub library: Library,
+    pub history: History,
+    pub legacy: LegacyProfiles,
+    /// Legacy profiles plus a detection rule for every saved game.
+    pub profiles: Vec<Profile>,
+    pub sessions: Sessions,
+    pub game: Option<Game>,
+    pub message: String,
+    pub view: View,
+    pub visible: bool,
+    pub busy: bool,
+    pub playback: Playback,
+    /// A macro queued to run on the next F9 in its game.
+    pub pending: Option<String>,
+    pub vpn: Option<bool>,
+    pub afk: Option<bool>,
+    /// The app-wide shortcuts in effect.
+    pub shortcuts: BTreeMap<String, String>,
+    pub capture: Option<CaptureOwner>,
+    pub captured: Option<Chord>,
+    pub login_choice: Option<LoginChoice>,
+    /// Bumped whenever the popup should reset to its first page.
+    pub reset_seq: u64,
+    /// A page the UI should switch to on its next frame.
+    pub requested_view: Option<View>,
+    pub startup_warning: bool,
+    /// A test snapshot of the popup to save (`gfn-flow snap:<name>`).
+    pub snapshot: Option<String>,
+    /// Test clicks (`gfn-flow click:<x>,<y>`), in logical points.
+    pub test_clicks: Vec<(f32, f32)>,
+}
+
+impl Model {
+    pub fn tr(&self, text: &str) -> String {
+        self.format_shortcuts(&i18n::tr(self.settings.language(), text))
+    }
+
+    pub fn shortcut_name(&self, action: &str) -> String {
+        self.shortcuts.get(action).cloned().unwrap_or_default()
+    }
+
+    /// Replace the default keys in hint text with the keys in effect.
+    pub fn format_shortcuts(&self, text: &str) -> String {
+        if !text.contains('F') {
+            return text.to_string();
+        }
+        let unset = if self.settings.language() == "ko" { "단축키 없음" } else { "no shortcut" };
+        let mut out = String::with_capacity(text.len());
+        let chars: Vec<char> = text.chars().collect();
+        let mut index = 0;
+        while index < chars.len() {
+            let boundary_before = index == 0 || !chars[index - 1].is_ascii_alphanumeric();
+            if chars[index] == 'F' && boundary_before {
+                let rest: String = chars[index + 1..].iter().take(2).collect();
+                let (number, length) = if rest.starts_with("12") || rest.starts_with("10") {
+                    (&rest[..2], 2)
+                } else if rest.starts_with('9') {
+                    ("9", 1)
+                } else {
+                    ("", 0)
+                };
+                let after = chars.get(index + 1 + length);
+                if length > 0 && !after.is_some_and(|c| c.is_ascii_digit()) {
+                    let action = match number {
+                        "9" => "picker",
+                        "10" => "vpn",
+                        _ => "hotspot",
+                    };
+                    let key = self.shortcut_name(action);
+                    out.push_str(if key.is_empty() { unset } else { &key });
+                    index += 1 + length;
+                    continue;
+                }
+            }
+            out.push(chars[index]);
+            index += 1;
+        }
+        out
+    }
+
+    pub fn app_shortcuts(&self) -> std::collections::BTreeSet<String> {
+        self.shortcuts.values().filter(|l| !l.is_empty()).cloned().collect()
+    }
+
+    pub fn game_title(&self) -> Option<String> {
+        self.game.as_ref().map(|(window, _)| game_name(&window.title))
+    }
+
+    pub fn warning(&self) -> bool {
+        self.message.starts_with("Action stopped:") || self.message.starts_with("Detection unavailable:")
+    }
+}

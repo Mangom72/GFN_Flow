@@ -12,7 +12,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GetClientRect, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    BringWindowToTop, EnumWindows, GetClientRect, GetForegroundWindow, InternalGetWindowText, GetWindowThreadProcessId,
     IsIconic, IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
 };
 
@@ -61,8 +61,10 @@ pub fn as_window(hwnd: HWND) -> Window {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
         let address = format!("{:x}.{pid}", hwnd as usize);
+        // InternalGetWindowText never sends WM_GETTEXT, so a busy window (our own popup's
+        // thread included) cannot block the caller.
         let mut title = vec![0u16; 4096];
-        GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+        InternalGetWindowText(hwnd, title.as_mut_ptr(), title.len() as i32);
         let title = from_wide(&title);
         let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         let mut origin = POINT { x: 0, y: 0 };
