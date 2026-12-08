@@ -5,6 +5,7 @@ mod picker;
 mod settings;
 mod snapshot;
 mod studio;
+mod vpn;
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -149,6 +150,18 @@ impl eframe::App for App {
         };
         if let Some(pos) = self.release.take() {
             raw_input.events.push(button(pos, false));
+            ctx.request_repaint();
+        }
+        let wheel = self.model.lock().ok().and_then(|mut m| (!m.test_wheels.is_empty()).then(|| m.test_wheels.remove(0)));
+        if let Some((x, y, dy)) = wheel {
+            raw_input.events.push(egui::Event::PointerMoved(egui::pos2(x, y)));
+            raw_input.events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, dy),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
             ctx.request_repaint();
         }
         let click = self.model.lock().ok().and_then(|mut m| (!m.test_clicks.is_empty()).then(|| m.test_clicks.remove(0)));

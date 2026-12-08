@@ -669,5 +669,9 @@
   "Fix the game title pattern before recording.": "녹화하기 전에 게임 창 제목 패턴을 수정하십시오.",
   "Choose keyboard or mouse recording.": "키보드 또는 마우스 녹화를 선택하십시오.",
   "Not enough space to append. Choose Replace current actions or remove some actions.": "추가할 공간이 부족합니다. 현재 동작 바꾸기를 선택하거나 일부 동작을 삭제하십시오.",
-  "Calibration started": "좌표 보정을 시작했습니다"
+  "Calibration started": "좌표 보정을 시작했습니다",
+  "Automatic VPN disconnect cancelled.": "VPN 자동 해제를 취소했습니다.",
+  "Disconnected · without VPN was faster": "VPN 미사용이 더 빨라 연결을 해제했습니다",
+  "Without VPN is faster · disconnecting in 10s": "VPN 미사용이 더 빠릅니다 · 10초 후 해제",
+  "Automatic VPN disconnect needs Windows service permission.": "VPN 자동 해제에는 Windows 서비스 권한이 필요합니다."
 }

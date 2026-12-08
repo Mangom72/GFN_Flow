@@ -39,7 +39,7 @@ fn fail(text: &str) -> ! {
 fn main() {
     let action = std::env::args().nth(1).unwrap_or_else(|| "daemon".into());
     let action = action.trim_start_matches("--").to_string();
-    if action.starts_with("click:") || (cfg!(debug_assertions) && action.starts_with("front:")) {
+    if action.starts_with("click:") || action.starts_with("wheel:") || (cfg!(debug_assertions) && action.starts_with("front:")) {
         std::process::exit(if control::send(&action).is_ok() { 0 } else { 1 });
     }
     if let Some(name) = action.strip_prefix("snap:") {
@@ -108,8 +108,13 @@ fn run(initial: Option<String>) {
         record_result: None,
         record_review: false,
         record_notice: None,
+        vpn_panel: model::VpnPanel {
+            report: tools::vpn_servers::load_report(&tools::vpn_servers::report_path()),
+            ..Default::default()
+        },
         snapshot: None,
         test_clicks: Vec::new(),
+        test_wheels: Vec::new(),
     }));
     controller::trace("window");
     let (send, receive) = mpsc::channel::<Event>();

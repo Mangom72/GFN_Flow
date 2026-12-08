@@ -4,6 +4,8 @@ pub mod afk;
 pub mod hotspot;
 pub mod restart;
 pub mod vpn;
+pub mod vpn_servers;
+pub mod dialog;
 
 /// Format seconds as MM:SS, and H:MM:SS from one hour on (anti-AFK runs for hours).
 pub fn elapsed_text(seconds: u64) -> String {

@@ -120,6 +120,40 @@ pub struct RecordResult {
     pub request: RecordRequest,
 }
 
+/// VPN profiles and the server test, shown in Settings.
+pub struct VpnPanel {
+    /// The service's profile catalog; None until loaded or when the service is unavailable.
+    pub catalog: Option<serde_json::Value>,
+    pub pending: bool,
+    pub error: String,
+    pub testing: bool,
+    /// `{}`, progress `{stage, index, total, server, rows}` or `{error}`.
+    pub test: serde_json::Value,
+    /// The last manual server test.
+    pub report: serde_json::Value,
+    /// A fresh GFN latency for the VPN button's tooltip: None while checking.
+    pub latency: Option<Option<f64>>,
+    pub latency_generation: u64,
+    /// A file dialog is open over the popup; focus loss must not hide it.
+    pub dialog: bool,
+}
+
+impl Default for VpnPanel {
+    fn default() -> Self {
+        VpnPanel {
+            catalog: None,
+            pending: false,
+            error: String::new(),
+            testing: false,
+            test: serde_json::json!({}),
+            report: serde_json::json!({}),
+            latency: None,
+            latency_generation: 0,
+            dialog: false,
+        }
+    }
+}
+
 pub struct Model {
     pub settings: Settings,
     pub library: Library,
@@ -154,10 +188,13 @@ pub struct Model {
     pub record_review: bool,
     /// A message for the editor's recording panel.
     pub record_notice: Option<String>,
+    pub vpn_panel: VpnPanel,
     /// A test snapshot of the popup to save (`gfn-flow snap:<name>`).
     pub snapshot: Option<String>,
     /// Test clicks (`gfn-flow click:<x>,<y>`), in logical points.
     pub test_clicks: Vec<(f32, f32)>,
+    /// Test scrolls (`gfn-flow wheel:<x>,<y>,<dy>`), in logical points.
+    pub test_wheels: Vec<(f32, f32, f32)>,
 }
 
 impl Model {

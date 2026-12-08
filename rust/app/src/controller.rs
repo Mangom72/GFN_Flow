@@ -33,7 +33,7 @@ use serde_json::json;
 use crate::model::{CaptureOwner, LoginChoice, Model, Outcome, Playback, RecordRequest, RecordResult, Recording, View};
 use crate::popup;
 use crate::tools::afk::{Afk, Scope};
-use crate::tools::{elapsed_text, hotspot, restart, vpn};
+use crate::tools::{elapsed_text, hotspot, restart, vpn, vpn_servers};
 
 const SCAN_EVERY: Duration = Duration::from_millis(500);
 const TICK: Duration = Duration::from_millis(100);
@@ -63,6 +63,13 @@ pub enum Command {
     /// The editor merged and showed the last recording.
     AcknowledgeRecording,
     Calibrate,
+    /// p catalog, u use, a boot preferences.
+    VpnProfiles(u8, Option<serde_json::Value>),
+    /// Choose a .conf and import it for {provider, country}.
+    VpnImport(serde_json::Value),
+    VpnSearch,
+    VpnSearchCancel,
+    VpnLatency,
 }
 
 pub enum Event {
@@ -75,6 +82,12 @@ pub enum Event {
     VpnStatus(Option<bool>),
     RecordProgress { count: usize, hint: Option<Hint> },
     Recorded { steps: Vec<String>, reason: String },
+    VpnProfiles { op: u8, result: std::result::Result<serde_json::Value, String> },
+    VpnSearchProgress(serde_json::Value),
+    VpnSearchFinished { report: Option<serde_json::Value>, error: String },
+    VpnMessage(String),
+    VpnLatency { generation: u64, latency: Option<f64> },
+    DialogClosed,
 }
 
 /// Something that wakes the UI to draw the model again.
@@ -96,6 +109,11 @@ pub struct Controller {
     calibration_hud: Option<Hud>,
     calibration_error: String,
     calibrating: bool,
+    vpn_cancel: Arc<AtomicBool>,
+    /// Playback or recording is sending or capturing input (stops a server test).
+    input_active: Arc<AtomicBool>,
+    vpn_watching: Arc<AtomicBool>,
+    last_vpn_game: Option<(String, String)>,
     cancel: Option<Arc<Cancel>>,
     focus_hidden_at: Option<Instant>,
     last_scan: Instant,
@@ -151,6 +169,10 @@ impl Controller {
             calibration_hud: None,
             calibration_error: String::new(),
             calibrating: false,
+            vpn_cancel: Arc::new(AtomicBool::new(false)),
+            input_active: Arc::new(AtomicBool::new(false)),
+            vpn_watching: Arc::new(AtomicBool::new(false)),
+            last_vpn_game: None,
             cancel: None,
             focus_hidden_at: None,
             last_scan: Instant::now() - SCAN_EVERY,
@@ -298,6 +320,12 @@ impl Controller {
                     } else if let Some(name) = other.strip_prefix("snap:") {
                         self.lock().snapshot = Some(name.to_string());
                         self.changed();
+                    } else if let Some(values) = other.strip_prefix("wheel:") {
+                        let numbers: Vec<f32> = values.split(',').filter_map(|v| v.parse().ok()).collect();
+                        if let [x, y, dy] = numbers[..] {
+                            self.lock().test_wheels.push((x, y, dy));
+                            self.changed();
+                        }
                     } else if let Some((x, y)) = other.strip_prefix("click:").and_then(|p| p.split_once(','))
                         && let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
                             self.lock().test_clicks.push((x, y));
@@ -318,6 +346,45 @@ impl Controller {
                 self.update_record_hud();
             }
             Event::Recorded { steps, reason } => self.recorded(steps, reason),
+            Event::VpnProfiles { op, result } => self.vpn_profiles_done(op, result),
+            Event::VpnSearchProgress(values) => {
+                let state = json!({
+                    "stage": values[0], "index": values[1], "total": values[2], "server": values[3], "rows": values[4],
+                });
+                self.lock().vpn_panel.test = state;
+                self.changed();
+            }
+            Event::VpnSearchFinished { report, error } => {
+                {
+                    let mut m = self.lock();
+                    m.vpn_panel.testing = false;
+                    m.vpn_panel.test = if error.is_empty() { json!({}) } else { json!({"error": error}) };
+                    if let Some(report) = report {
+                        m.vpn_panel.report = report;
+                    }
+                }
+                self.poll_status();
+                self.changed();
+            }
+            Event::VpnMessage(message) => {
+                self.lock().message = message;
+                self.poll_status();
+                self.changed();
+            }
+            Event::VpnLatency { generation, latency } => {
+                let mut m = self.lock();
+                if m.vpn_panel.latency_generation == generation {
+                    m.vpn_panel.latency = Some(latency);
+                    drop(m);
+                    self.changed();
+                }
+            }
+            Event::DialogClosed => {
+                self.lock().vpn_panel.dialog = false;
+                if popup::is_visible() {
+                    gfn_windows::window::bring_to_front(popup::handle().unwrap_or(std::ptr::null_mut()));
+                }
+            }
             Event::VpnStatus(status) => {
                 self.status_polling = false;
                 let mut m = self.lock();
@@ -343,7 +410,10 @@ impl Controller {
             }
             Command::Close => self.close(),
             Command::FocusLost => {
-                let capturing = self.lock().capture.is_some();
+                let capturing = {
+                    let m = self.lock();
+                    m.capture.is_some() || m.vpn_panel.dialog
+                };
                 if popup::is_visible() && !capturing {
                     self.focus_hidden_at = Some(Instant::now());
                     self.hide();
@@ -403,6 +473,23 @@ impl Controller {
             Command::CancelRecording => self.cancel_recording(),
             Command::AcknowledgeRecording => self.lock().record_review = false,
             Command::Calibrate => self.calibrate_action(),
+            Command::VpnProfiles(op, payload) => self.vpn_profiles(op, payload),
+            Command::VpnImport(selection) => self.vpn_import(selection),
+            Command::VpnSearch => self.vpn_search(),
+            Command::VpnSearchCancel => self.vpn_cancel.store(true, Ordering::SeqCst),
+            Command::VpnLatency => {
+                let generation = {
+                    let mut m = self.lock();
+                    m.vpn_panel.latency_generation += 1;
+                    m.vpn_panel.latency = None;
+                    m.vpn_panel.latency_generation
+                };
+                let events = self.events.clone();
+                std::thread::spawn(move || {
+                    let latency = vpn_servers::current_latency(&|| false);
+                    let _ = events.send(Event::VpnLatency { generation, latency });
+                });
+            }
         }
     }
 
@@ -554,6 +641,9 @@ impl Controller {
         let (width, height) = self.size_for(view);
         popup::resize(width, height);
         gfn_windows::window::bring_to_front(popup::handle().unwrap_or(std::ptr::null_mut()));
+        if view == View::Settings {
+            self.vpn_profiles(b'p', None);
+        }
         self.changed();
     }
 
@@ -572,6 +662,10 @@ impl Controller {
     fn open(&mut self, auto: bool) {
         if auto && self.lock().login_choice.is_some() {
             self.hide();
+            return;
+        }
+        if self.lock().vpn_panel.testing {
+            self.show_view(View::Settings);
             return;
         }
         if let Some(stop) = &self.record_stop {
@@ -1026,6 +1120,198 @@ impl Controller {
                 hud.show(content, (window.x, window.y, window.width, window.height));
             }
         }
+    }
+
+    // ----- VPN profiles and server test -----
+
+    fn vpn_profiles(&mut self, op: u8, payload: Option<serde_json::Value>) {
+        {
+            let mut m = self.lock();
+            if m.vpn_panel.pending {
+                return;
+            }
+            m.vpn_panel.pending = true;
+            m.vpn_panel.error.clear();
+        }
+        self.changed();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let result = vpn::profiles(op, payload.as_ref()).map_err(|error| {
+                if op == b'p' { "VPN profile service unavailable.".to_string() } else { error.to_string() }
+            });
+            let _ = events.send(Event::VpnProfiles { op, result });
+        });
+    }
+
+    fn vpn_profiles_done(&mut self, op: u8, result: std::result::Result<serde_json::Value, String>) {
+        {
+            let mut m = self.lock();
+            let panel = &mut m.vpn_panel;
+            panel.pending = false;
+            match result {
+                Ok(catalog) => {
+                    panel.error.clear();
+                    panel.catalog = Some(catalog);
+                    if matches!(op, b'i' | b'u') && !panel.testing {
+                        panel.test = json!({});
+                    }
+                }
+                Err(error) => {
+                    panel.error = error;
+                    if op == b'p' {
+                        panel.catalog = None;
+                    }
+                }
+            }
+        }
+        self.poll_status();
+        self.changed();
+    }
+
+    /// Ask for a WireGuard file, then import it for the chosen provider and country.
+    fn vpn_import(&mut self, selection: serde_json::Value) {
+        {
+            let mut m = self.lock();
+            if m.vpn_panel.pending || m.vpn_panel.dialog {
+                return;
+            }
+            m.vpn_panel.dialog = true;
+        }
+        let owner = popup::handle().map(|h| h as isize).unwrap_or(0);
+        let events = self.events.clone();
+        let title = self.lock().tr("Import .conf");
+        std::thread::spawn(move || {
+            let chosen = crate::tools::dialog::open_conf(owner, &title);
+            let _ = events.send(Event::DialogClosed);
+            let Some(path) = chosen else { return };
+            let content = (|| -> std::result::Result<String, String> {
+                let unreadable = || "Could not read the WireGuard file.".to_string();
+                let path = std::path::Path::new(&path);
+                if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("conf")) || !path.is_file() {
+                    return Err(unreadable());
+                }
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(path).map_err(|_| unreadable())?, (vpn::FILE_LIMIT + 1) as u64), &mut bytes)
+                    .map_err(|_| unreadable())?;
+                if bytes.len() > vpn::FILE_LIMIT {
+                    return Err("The WireGuard file is too large.".into());
+                }
+                let text = String::from_utf8(bytes).map_err(|_| unreadable())?;
+                Ok(text.strip_prefix('\u{feff}').map(String::from).unwrap_or(text))
+            })();
+            let result = content.and_then(|config| {
+                let mut payload = selection;
+                payload["config"] = json!(config);
+                vpn::profiles(b'i', Some(&payload)).map_err(|e| e.to_string())
+            });
+            let _ = events.send(Event::VpnProfiles { op: b'i', result });
+        });
+    }
+
+    fn vpn_search(&mut self) {
+        let refusal = {
+            let m = self.lock();
+            if m.vpn_panel.testing || m.busy {
+                return;
+            }
+            if m.vpn.is_none() {
+                Some("Import a WireGuard profile in VPN settings first.")
+            } else if m.recording.is_some() || m.pending.is_some() {
+                Some("Finish the pending macro action before testing VPN servers.")
+            } else {
+                None
+            }
+        };
+        if let Some(error) = refusal {
+            self.lock().vpn_panel.test = json!({"error": error});
+            self.changed();
+            return;
+        }
+        self.vpn_cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut m = self.lock();
+            m.vpn_panel.testing = true;
+            m.vpn_panel.test = json!({"stage": "fetch"});
+        }
+        self.changed();
+        let (events, cancel, input) = (self.events.clone(), self.vpn_cancel.clone(), self.input_active.clone());
+        std::thread::spawn(move || {
+            let progress_events = events.clone();
+            let result = vpn::scan(
+                |values| {
+                    let _ = progress_events.send(Event::VpnSearchProgress(values.clone()));
+                },
+                move || cancel.load(Ordering::SeqCst) || input.load(Ordering::SeqCst),
+            );
+            let (report, error) = match result {
+                Ok(vpn::Scan::Report(report)) => (Some(report), String::new()),
+                Ok(vpn::Scan::Cancelled) => (None, "Server test cancelled. Previous server kept.".to_string()),
+                Err(error) => (None, error.to_string()),
+            };
+            let _ = events.send(Event::VpnSearchFinished { report, error });
+        });
+    }
+
+    /// When a game starts and the last test says going direct is faster on this network,
+    /// disconnect the VPN after 10 seconds unless the game or the VPN changes.
+    fn watch_vpn(&mut self) {
+        let window = active_window();
+        if window.is_gfn_idle() {
+            self.last_vpn_game = None;
+        }
+        let key = (window.address.clone(), window.title.clone());
+        if !window.is_gfn_session() || self.last_vpn_game.as_ref() == Some(&key) || self.vpn_watching.load(Ordering::SeqCst) {
+            return;
+        }
+        self.last_vpn_game = Some(key);
+        self.vpn_watching.store(true, Ordering::SeqCst);
+        let (events, watching, input) = (self.events.clone(), self.vpn_watching.clone(), self.input_active.clone());
+        let manual = self.lock().vpn_panel.report.clone();
+        std::thread::spawn(move || {
+            let post = |message: &str| {
+                let _ = events.send(Event::VpnMessage(message.into()));
+            };
+            let latest = || vpn::profiles(b'p', None).map(|catalog| vpn_servers::latest_profile_report(&catalog, &manual));
+            let same_window = || {
+                let current = active_window();
+                current.address == window.address && current.title == window.title
+            };
+            let result = (|| -> Result<bool> {
+                if vpn::status() != Some(true) {
+                    return Ok(false);
+                }
+                let report = latest()?;
+                let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                let age = now - report["tested_at"].as_f64().unwrap_or(0.0);
+                if !vpn_servers::direct_connection_is_fastest(&report) || !(0.0..=86400.0).contains(&age) || !vpn_servers::same_network(&report) {
+                    return Ok(false);
+                }
+                post("Without VPN is faster · disconnecting in 10s");
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(500));
+                    if !same_window() || vpn::status() != Some(true) {
+                        return Ok(false);
+                    }
+                }
+                if !same_window()
+                    || !vpn_servers::same_network(&report)
+                    || vpn::status() != Some(true)
+                    || input.load(Ordering::SeqCst)
+                    || latest()?["tested_at"] != report["tested_at"]
+                {
+                    return Ok(false);
+                }
+                vpn::set_connected(false)?;
+                Ok(true)
+            })();
+            match result {
+                Ok(true) => post("Disconnected · without VPN was faster"),
+                Ok(false) => {}
+                Err(_) => post("Automatic VPN disconnect cancelled."),
+            }
+            watching.store(false, Ordering::SeqCst);
+        });
     }
 
     fn run_login(&mut self, full: bool) {
@@ -1544,6 +1830,7 @@ impl Controller {
             trace("afk hud");
             self.update_afk_hud_throttled();
             self.update_calibration_hud();
+            self.watch_vpn();
             trace("status");
             let visible = popup::is_visible();
             let every = if visible { Duration::from_secs(3) } else { Duration::from_secs(15) };
@@ -1555,7 +1842,9 @@ impl Controller {
             trace("tick done");
         }
         // No anti-AFK input while a calibration point is being chosen.
-        let busy = (self.lock().busy && !self.utility_running) || self.calibrating;
+        let input = self.lock().busy && !self.utility_running;
+        self.input_active.store(input, Ordering::SeqCst);
+        let busy = input || self.calibrating;
         let was_active = self.afk.active();
         let scope = Scope::from_setting(self.lock().settings.str("afk_scope"));
         self.afk.tick(now, scope, busy);
@@ -1633,6 +1922,12 @@ fn describe(event: &Event) -> String {
         Event::VpnStatus(s) => format!("vpn {s:?}"),
         Event::RecordProgress { count, .. } => format!("record progress {count}"),
         Event::Recorded { steps, reason } => format!("recorded {} ({reason})", steps.len()),
+        Event::VpnProfiles { op, result } => format!("vpn profiles {} {}", *op as char, if result.is_ok() { "ok" } else { "error" }),
+        Event::VpnSearchProgress(_) => "vpn search progress".into(),
+        Event::VpnSearchFinished { error, .. } => format!("vpn search finished {error}"),
+        Event::VpnMessage(message) => format!("vpn message {message}"),
+        Event::VpnLatency { latency, .. } => format!("vpn latency {latency:?}"),
+        Event::DialogClosed => "dialog closed".into(),
     }
 }
 

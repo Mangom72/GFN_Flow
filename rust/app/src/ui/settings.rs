@@ -40,6 +40,7 @@ const INFO: [(&str, &str); 7] = [
 
 #[derive(Default)]
 pub struct State {
+    vpn: super::vpn::State,
     target: Option<String>,
     status: String,
     notice: String,
@@ -118,6 +119,7 @@ impl State {
             });
             section(ui, page.tr("Anti-AFK"));
             self.choice(ui, page, "Keep GFN alive", "afk_scope", &AFK_SCOPES);
+            self.vpn.ui(ui, page);
             self.shortcuts(ui, page);
             self.games(ui, page);
         });

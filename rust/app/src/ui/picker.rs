@@ -10,6 +10,8 @@ use crate::model::View;
 pub struct State {
     selected: Option<String>,
     confirm_restart: bool,
+    /// The pointer is over the VPN button: one latency check per hover.
+    latency_hover: bool,
 }
 
 struct Row {
@@ -178,7 +180,21 @@ impl State {
             let key = page.m.shortcut_name("vpn");
             let tip = if key.is_empty() || vpn.is_none() { page.tr(vpn_title) } else { format!("{} · {key}", page.tr(vpn_title)) };
             let text = RichText::new("VPN").color(if vpn == Some(true) { ACCENT } else { super::TEXT });
-            if ui.add_enabled(vpn.is_some() && !busy, egui::Button::new(text)).on_hover_text(tip).clicked() {
+            let latency = match page.m.vpn_panel.latency {
+                None => page.tr("Checking GFN latency…"),
+                Some(Some(ms)) => gfn_core::i18n::format(&page.tr("GFN latency: {latency} ms"), &[("latency", &format!("{ms}"))]),
+                Some(None) => page.tr("GFN latency unavailable"),
+            };
+            let tip = format!("{tip}
+{latency}");
+            let response = ui.add_enabled(vpn.is_some() && !busy, egui::Button::new(text));
+            let hovered = response.contains_pointer();
+            if hovered && !self.latency_hover {
+                page.cmd(Command::VpnLatency);
+            }
+            self.latency_hover = hovered;
+            let response = response.on_hover_text(&tip).on_disabled_hover_text(&tip);
+            if response.clicked() {
                 page.cmd(Command::Vpn);
             }
             let afk = page.m.afk == Some(true);
