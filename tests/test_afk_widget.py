@@ -42,6 +42,10 @@ class AfkWidgetTests(unittest.TestCase):
         self.assertEqual(self.hud.latest.get_text(), '다음 입력까지 00:30')
         self.hud.set_state(self.game, 7, 30, 'paused')
         self.assertEqual(self.hud.latest.get_text(), '일시 정지 · GFN 창을 선택하세요')
+        self.hud.set_state(self.game, 8, 65, 'desktop')
+        self.assertEqual(self.hud.latest.get_text(), '다음 입력까지 01:05 · 다른 데스크톱')
+        self.hud.set_state(self.game, 9, 65, 'elsewhere')
+        self.assertEqual(self.hud.latest.get_text(), '일시 정지 · GFN이 다른 데스크톱에 있음')
 
     def click(self):
         from gi.repository import Gdk
@@ -82,18 +86,21 @@ class AfkWidgetTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'win32', 'Win32 adapters')
 class AfkTickTests(unittest.TestCase):
-    def picker(self, popup=False, other_hud=False, background=True):
+    def picker(self, popup=False, other_hud=False, scope='always'):
         hud = SimpleNamespace(window=SimpleNamespace(get_visible=lambda: other_hud))
         return SimpleNamespace(window=SimpleNamespace(get_visible=lambda: popup),
                                recording_widget=None, playback_widget=hud, calibration_widget=None,
-                               afk_widget=Mock(), preferences=SimpleNamespace(data=dict(afk_background=background)))
+                               afk_widget=Mock(), preferences=SimpleNamespace(data=dict(afk_scope=scope)))
 
-    def run_show(self, picker, due=200, started=100, focused=True, calibrating=False):
+    def run_show(self, picker, due=200, started=100, focused=True, calibrating=False, here=True, switching=False):
         import windows_tools as tools
-        game = tools.login.Window('game', 'Demo', 'GeForceNOW', 0, 0, 1280, 720)
+        game = tools.login.Window('1a2b.7', 'Demo', 'GeForceNOW', 0, 0, 1280, 720)
         with (patch.object(tools, '_afk_due', due), patch.object(tools, '_afk_started', started),
+              patch.object(tools, '_afk_switching', switching),
               patch.object(tools.login, 'is_gfn_session', return_value=focused),
-              patch.object(tools, 'all_windows', return_value=[game])):
+              patch.object(tools, 'all_windows', return_value=[game]),
+              patch.object(tools.desktops, 'on_current', return_value=here),
+              patch.object(tools.desktops, 'keep_on_current') as self.keep):
             tools.show_afk(picker, game, 120, calibrating)
         return game
 
@@ -106,9 +113,28 @@ class AfkTickTests(unittest.TestCase):
         picker = self.picker()
         self.run_show(picker, focused=False)
         self.assertEqual(picker.afk_widget.set_state.call_args.args[3], 'background')
-        picker = self.picker(background=False)
+        picker = self.picker(scope='focused')
         self.run_show(picker, focused=False)
         self.assertEqual(picker.afk_widget.set_state.call_args.args[3], 'paused')
+
+    def test_gfn_on_another_desktop_shows_the_desktop_switch_or_a_pause(self):
+        picker = self.picker()
+        self.run_show(picker, focused=False, here=False)
+        self.assertEqual(picker.afk_widget.set_state.call_args.args[3], 'desktop')
+        picker = self.picker(scope='same_desktop')
+        self.run_show(picker, focused=False, here=False)
+        self.assertEqual(picker.afk_widget.set_state.call_args.args[3], 'elsewhere')
+        picker = self.picker(scope='same_desktop')
+        self.run_show(picker, focused=False, here=True)
+        self.assertEqual(picker.afk_widget.set_state.call_args.args[3], 'background')
+
+    def test_hud_follows_the_user_to_the_current_desktop_except_mid_switch(self):
+        picker = self.picker()
+        self.run_show(picker)
+        self.keep.assert_called_once_with(picker.afk_widget.window)
+        picker = self.picker()
+        self.run_show(picker, switching=True)
+        self.keep.assert_not_called()
 
     def test_hidden_when_off_or_covered(self):
         for kwargs, picker in [(dict(due=None), self.picker()), ({}, self.picker(popup=True)),
@@ -145,14 +171,19 @@ class AfkNudgeTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def run_maybe(self, focused=False, idle=60000, now=500):
+    def run_maybe(self, focused=False, idle=60000, now=500, games=None, here=None):
         tools = self.tools
+        games = games or [self.game]
+        here = games if here is None else here
         with (patch.object(tools, 'active_window', return_value=self.game if focused else self.other),
-              patch.object(tools.login, 'is_gfn_session', side_effect=lambda w: w is self.game),
+              patch.object(tools.login, 'is_gfn_session', side_effect=lambda w: w in games),
               patch.object(tools, 'input_idle_ms', return_value=idle),
               patch.object(tools, 'macro_input_active', return_value=False),
-              patch.object(tools, 'all_windows', return_value=[self.game]),
+              patch.object(tools, 'all_windows', return_value=games),
               patch.object(tools, 'cursor_position', return_value=(5000, 5000)),
+              patch.object(tools.desktops, 'on_current',
+                           side_effect=lambda hwnd: any(tools.hwnd_of(g) == hwnd for g in here)),
+              patch.object(tools, '_desktop_nudge') as self.desktop,
               patch.object(tools, '_brief_nudge') as brief,
               patch.object(tools, '_nudge_in_place') as in_place):
             tools.maybe_afk(self.picker, now)
@@ -176,11 +207,90 @@ class AfkNudgeTests(unittest.TestCase):
         brief.assert_not_called()
 
     def test_background_setting_off_waits_for_gfn_focus_without_switching(self):
-        self.picker.preferences = SimpleNamespace(data=dict(afk_background=False))
+        self.picker.preferences = SimpleNamespace(data=dict(afk_scope='focused'))
         brief, _ = self.run_maybe()
         brief.assert_not_called()
         self.assertEqual(self.tools._afk_due, 500 + self.tools.AFK_RETRY)
         self.assertTrue(self.tools.afk_active())
+
+    def test_gfn_on_another_desktop_is_reached_by_a_desktop_switch_when_allowed(self):
+        brief, _ = self.run_maybe(here=[])
+        brief.assert_not_called()
+        self.desktop.assert_called_once_with(self.picker, self.game)
+        self.assertEqual(self.tools._afk_due, 500 + self.tools.AFK_INTERVAL)
+
+    def test_not_on_another_desktop_waits_instead_of_switching_desktops(self):
+        self.picker.preferences = SimpleNamespace(data=dict(afk_scope='same_desktop'))
+        brief, _ = self.run_maybe(here=[])
+        brief.assert_not_called()
+        self.desktop.assert_not_called()
+        self.assertEqual(self.tools._afk_due, 500 + self.tools.AFK_RETRY)
+
+    def test_gfn_on_this_desktop_is_preferred_over_one_elsewhere(self):
+        near = self.tools.login.Window('3c4d.1', 'Demo 2', 'geforcenow', 0, 0, 1280, 720)
+        brief, _ = self.run_maybe(games=[self.game, near], here=[near])
+        brief.assert_called_once_with(self.picker, near, switch=True)
+        self.desktop.assert_not_called()
+
+    def desktop_nudge(self, steps=1, wander=False, arrives=True):
+        tools = self.tools
+        home, away, third = 'home', 'away', 'third'
+        state = dict(current=home, foreground=0x9999)
+        switches = []
+        def switch(by):
+            switches.append(by)
+            state['current'] = {home: away, away: home}[state['current']] if arrives else state['current']
+        def brief(picker, target, switch, restore_focus, done):
+            self.assertEqual((target, switch, restore_focus), (self.game, True, False))
+            if wander:
+                state['current'] = third
+            state['foreground'] = self.GAME
+            done()
+        def front(hwnd):
+            state['foreground'] = hwnd
+            return True
+        with (patch.object(tools.desktops, 'current_desktop', side_effect=lambda: state['current']),
+              patch.object(tools.desktops, 'desktop_of', return_value=away),
+              patch.object(tools.desktops, 'distance_to', return_value=steps),
+              patch.object(tools.desktops, 'switch_by', side_effect=switch),
+              patch.object(tools.desktops, 'on_current', side_effect=lambda _h: state['current'] == away),
+              patch.object(tools, 'foreground_hwnd', side_effect=lambda: state['foreground']),
+              patch.object(tools, 'bring_to_front', side_effect=front),
+              patch.object(tools, '_brief_nudge', side_effect=brief) as nudge,
+              patch.object(tools.time, 'monotonic', side_effect=lambda: state.setdefault('clock', 0))):
+            tools._desktop_nudge(self.picker, self.game)
+            for _ in range(40):
+                if not self.timers:
+                    break
+                _, callback = self.timers.pop(0)
+                if callback():
+                    self.timers.append((100, callback))
+                state['clock'] += 1
+        return state, switches, nudge
+
+    def test_desktop_nudge_switches_over_nudges_and_comes_back_with_focus(self):
+        state, switches, nudge = self.desktop_nudge(steps=-1)
+        self.assertEqual(switches, [-1, 1])
+        nudge.assert_called_once()
+        self.assertEqual((state['current'], state['foreground']), ('home', 0x9999))
+        self.assertFalse(self.tools._afk_switching)
+
+    def test_desktop_nudge_stays_where_the_user_went_meanwhile(self):
+        state, switches, _ = self.desktop_nudge(wander=True)
+        self.assertEqual(switches, [1])
+        self.assertEqual(state['current'], 'third')
+        self.assertFalse(self.tools._afk_switching)
+
+    def test_desktop_nudge_without_a_known_desktop_order_retries_without_keys(self):
+        state, switches, nudge = self.desktop_nudge(steps=None)
+        self.assertEqual(switches, [])
+        nudge.assert_not_called()
+        self.assertEqual(self.tools._afk_due, self.tools.AFK_RETRY)
+
+    def test_desktop_switch_that_never_lands_gives_up_without_input(self):
+        state, switches, nudge = self.desktop_nudge(arrives=False)
+        nudge.assert_not_called()
+        self.assertFalse(self.tools._afk_switching)
 
     def test_focused_gfn_with_pointer_elsewhere_nudges_without_switching_focus(self):
         brief, _ = self.run_maybe(focused=True)

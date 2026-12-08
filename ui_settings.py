@@ -1,7 +1,7 @@
 """Settings stay inside the same popup and preserve the page beneath them."""
 import sys
 
-from preferences import DEFAULT_SHORTCUTS, F9_SCOPES, shortcut_error, shortcut_label
+from preferences import AFK_SCOPES, DEFAULT_SHORTCUTS, F9_SCOPES, shortcut_error, shortcut_label
 
 
 SHORTCUT_TITLES = dict(picker='Open / stop macros', vpn='VPN on / off', hotspot='Toggle hotspot')
@@ -18,10 +18,11 @@ INFO = {
                                    'It runs only while the game is focused. Off: F9 always opens the popup.',
     'Reopen picker after normal macros': 'When a normal macro finishes successfully, this popup opens again '
                                          'so you can run the next one. Login macros never reopen it.',
-    'Keep GFN alive in the background': 'Anti-AFK moves the mouse slightly every 5 minutes, because GFN '
-                                        'disconnects after about 8 idle minutes. It waits while you are playing. '
-                                        'On: if GFN is in the background, it switches to GFN for under a second, '
-                                        'moves the mouse, then switches back. Off: it works only while GFN is focused.',
+    'Keep GFN alive': 'Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about '
+                      '8 idle minutes. It waits while you are playing. Always: if GFN is behind other windows or on '
+                      'another virtual desktop, it switches there for about a second and back. '
+                      'Not on another desktop: only switches to GFN on the desktop you are using. '
+                      'Only while GFN is in front: never switches.',
     'Game detection': 'GFN Flow remembers each GFN game it detects so you can choose it for macros. '
                       'Delete a game you never want detected; it moves to the blacklist. '
                       'Unblock and restore puts it back in the list; Remove only just lets it be detected again.',
@@ -233,16 +234,17 @@ class SettingsPage:
         row('Reopen picker after normal macros', self.reopen_after_macro,
             info=INFO['Reopen picker after normal macros'])
 
-        self.afk_background = None
+        self.afk_scope = None
         if sys.platform == 'win32':
             section = picker.label('Anti-AFK', 'section')
             section.get_style_context().add_class('context-bar')
             section.set_margin_top(8)
             content.pack_start(section, False, False, 0)
-            self.afk_background = Gtk.Switch()
-            self.afk_background.set_active(picker.preferences.data['afk_background'])
-            row('Keep GFN alive in the background', self.afk_background,
-                info=INFO['Keep GFN alive in the background'])
+            self.afk_scope = Gtk.ComboBoxText()
+            for identity, label in AFK_SCOPES.items():
+                self.afk_scope.append(identity, label)
+            self.afk_scope.set_active_id(picker.preferences.data['afk_scope'])
+            row('Keep GFN alive', self.afk_scope, vertical=True, info=INFO['Keep GFN alive'])
 
         section = Gtk.Box(spacing=2)
         section.get_style_context().add_class('context-bar')
@@ -271,8 +273,8 @@ class SettingsPage:
         self.root.pack_end(saved, False, False, 0)
         self.controls = dict(language=self.language, size=self.size, animations=self.animations,
                              f9_scope=self.f9_scope, first_f9=self.first_f9, reopen_after_macro=self.reopen_after_macro)
-        if self.afk_background is not None:
-            self.controls['afk_background'] = self.afk_background
+        if self.afk_scope is not None:
+            self.controls['afk_scope'] = self.afk_scope
         for key, control in self.controls.items():
             if isinstance(control, Gtk.Switch):
                 control.connect('notify::active', lambda widget, _, key=key: self.change(key, widget.get_active()))

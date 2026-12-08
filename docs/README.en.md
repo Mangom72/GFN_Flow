@@ -106,7 +106,7 @@ Create them in Macro Studio's **Visual Workflows** tab. Capture something that a
 
 ### Anti-AFK
 
-GFN disconnects after about eight idle minutes. Turn on the anti-AFK button in the F9 popup's toolbar to move the mouse slightly at intervals (every five minutes on Windows). It waits while you are playing. On Windows, **Settings → Anti-AFK → Keep GFN alive in the background** lets it switch to a background GFN window for under a second, then switch back.
+GFN disconnects after about eight idle minutes. Turn on the anti-AFK button in the F9 popup's toolbar to move the mouse slightly at intervals (every five minutes on Windows). It waits while you are playing. On Windows, **Settings → Anti-AFK → Keep GFN alive** sets how far it may go. **Always** switches to GFN for about a second even when it is behind other windows or on another virtual desktop, then switches back. **Not on another desktop** only switches to GFN on the desktop you are using. **Only while GFN is in front** never switches. The widget follows you to whichever desktop you are on.
 
 ### VPN (Windows, optional)
 

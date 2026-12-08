@@ -8,10 +8,14 @@ DEFAULT_SHORTCUTS = dict(picker='F9', vpn='F10', hotspot='F12')
 SHORTCUT_MODIFIERS = (('Ctrl', 2), ('Alt', 1), ('Shift', 4))
 SHORTCUT_KEYS = re.compile(r'(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?F(?:[1-9]|1[0-2])\Z')
 DEFAULTS = dict(language='en', animations=True, size='standard', f9_scope='always',
-                first_f9=True, reopen_after_macro=True, afk_background=True, afk_compact=False,
+                first_f9=True, reopen_after_macro=True, afk_background=True, afk_scope='always',
+                afk_compact=False,
                 shortcuts=DEFAULT_SHORTCUTS)
 BOOLEAN_KEYS = ('animations', 'first_f9', 'reopen_after_macro', 'afk_background', 'afk_compact')
 SIZES = dict(compact=(360, 480, 520), standard=(430, 520, 600), large=(600, 600, 680))
+# Where anti-AFK may act when GFN is not the active window. 'always' also switches to GFN's
+# virtual desktop for a moment; 'same_desktop' only flips focus on this desktop.
+AFK_SCOPES = dict(always='Always', same_desktop='Not on another desktop', focused='Only while GFN is in front')
 F9_SCOPES = dict(always='Always', running='When GeForce NOW is running',
                  focused='When GeForce NOW is focused', game='When a GFN game is running')
 
@@ -50,6 +54,8 @@ class Preferences:
                         value = value != 'picker'
                     if self.valid(key, value):
                         self.data[key] = value
+                if 'afk_scope' not in stored and stored.get('afk_background') is False:
+                    self.data['afk_scope'] = 'focused'  # The old switch's Off: never leave GFN focused.
         except (OSError, ValueError):
             pass
 
@@ -58,6 +64,7 @@ class Preferences:
         return ((key == 'language' and value in ('en', 'ko'))
                 or (key in BOOLEAN_KEYS and isinstance(value, bool))
                 or (key == 'f9_scope' and isinstance(value, str) and value in F9_SCOPES)
+                or (key == 'afk_scope' and isinstance(value, str) and value in AFK_SCOPES)
                 or (key == 'size' and isinstance(value, str) and value in SIZES)
                 or (key == 'shortcuts' and isinstance(value, dict) and value.keys() == DEFAULT_SHORTCUTS.keys()
                     and not any(shortcut_error(action, label) for action, label in value.items())

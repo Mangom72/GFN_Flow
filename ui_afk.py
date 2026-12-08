@@ -69,7 +69,9 @@ class AfkWidget(RecordingWidget):
         self.apply_size()  # show_all would reveal the folded labels again.
 
     def set_state(self, game, running, next_in, mode):
-        """mode: 'focused', 'background' (brief focus switch) or 'paused' (waits for GFN focus)."""
+        """mode: 'focused', 'background' (brief focus switch), 'desktop' (brief switch to GFN's
+        virtual desktop), 'paused' (waits for GFN focus) or 'elsewhere' (GFN is on another desktop
+        and the user turned desktop switching off)."""
         self.running, self.next_in = max(0, int(running)), max(0, int(next_in))
         self.mode = mode
         if self.window.get_visible():
@@ -86,8 +88,11 @@ class AfkWidget(RecordingWidget):
         self.count.set_text(tr('Anti-AFK on'))
         if self.mode == 'paused':
             detail = tr('Paused · focus GFN')
+        elif self.mode == 'elsewhere':
+            detail = tr('Paused · GFN is on another desktop')
         else:
-            source = 'Next input in {time} · background' if self.mode == 'background' else 'Next input in {time}'
+            source = {'background': 'Next input in {time} · background',
+                      'desktop': 'Next input in {time} · other desktop'}.get(self.mode, 'Next input in {time}')
             detail = tr(source).format(time=elapsed_text(self.next_in))
         self.latest.set_text(detail)
         hint = tr('Click to show details.') if self.compact else tr('Click to show only the icon.')

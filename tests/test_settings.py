@@ -24,6 +24,15 @@ class PreferenceTests(unittest.TestCase):
                 path.write_text(json.dumps({'first_f9': old}))
                 self.assertIs(Preferences(path).data['first_f9'], expected)
 
+    def test_old_background_anti_afk_switch_becomes_a_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            for stored, expected in [({'afk_background': False}, 'focused'), ({'afk_background': True}, 'always'),
+                                     ({'afk_background': False, 'afk_scope': 'same_desktop'}, 'same_desktop'),
+                                     ({'afk_scope': 'nowhere'}, 'always')]:
+                path.write_text(json.dumps(stored))
+                self.assertEqual(Preferences(path).data['afk_scope'], expected)
+
     def test_persistence_validation_and_private_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'settings.json'
@@ -401,20 +410,21 @@ class SettingsUiTests(unittest.TestCase):
             page.f9_scope.set_active_id('focused')
         self.assertEqual(page.f9_scope.get_active_id(), 'game')
 
-    @unittest.skipUnless(sys.platform == 'win32', 'Windows-only anti-AFK switch')
-    def test_background_anti_afk_switch_defaults_on_and_persists(self):
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows-only anti-AFK setting')
+    def test_anti_afk_scope_defaults_to_always_and_persists(self):
         page = self.picker.settings_page
-        self.assertTrue(page.afk_background.get_active())
-        page.afk_background.set_active(False)
-        self.assertFalse(Preferences(self.picker.preferences.path).data['afk_background'])
-        self.assertFalse(self.picker.preferences.data['afk_background'])
+        self.assertEqual(page.afk_scope.get_active_id(), 'always')
+        page.afk_scope.set_active_id('same_desktop')
+        self.assertEqual(Preferences(self.picker.preferences.path).data['afk_scope'], 'same_desktop')
+        page.afk_scope.set_active_id('focused')
+        self.assertEqual(self.picker.preferences.data['afk_scope'], 'focused')
 
     def test_settings_explain_on_hover_and_translate(self):
         from ui_settings import INFO
         page = self.picker.settings_page
         expected = {title for title in INFO if title != 'Shortcuts'}
         if sys.platform != 'win32':
-            expected.discard('Keep GFN alive in the background')
+            expected.discard('Keep GFN alive')
         self.assertEqual(set(page.info), expected)
         button = page.info['Run login macro on first F9']
         self.assertEqual(button.get_tooltip_text(), INFO['Run login macro on first F9'])

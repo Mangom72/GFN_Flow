@@ -63,6 +63,8 @@ class Layer:
     @classmethod
     def mapped(cls, window):
         cls.position(window)
+        import windows_desktops
+        windows_desktops.keep_on_current(window)  # Open on the desktop the user is looking at.
         if window.get_accept_focus():
             window.present()
 

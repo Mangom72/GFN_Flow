@@ -7,6 +7,7 @@ import threading
 import time
 
 from detection import login
+import windows_desktops as desktops
 from input_activity import macro_input_active
 from windows_host import RUNTIME, STATE, file_lock
 from windows_input import (GFN_EXE, SW_RESTORE, SW_SHOWMINNOACTIVE, active_window, all_windows, api,
@@ -20,6 +21,7 @@ AFK_RETRY = 15
 AFK_PLAYING_MS = 1000   # input this recent while GFN is focused means the user is playing
 AFK_QUIET_MS = 1500     # never switch focus while the user is typing or clicking elsewhere
 AFK_SETTLE_MS = 250     # GFN's stream needs a moment after focus before it takes input
+DESKTOP_WAIT_S = 2      # longest wait for a virtual desktop switch to finish
 _afk_due = None
 _afk_started = None
 _afk_switching = False
@@ -142,10 +144,31 @@ def _inside(window, x, y):
     return window.x+20 < x < window.x+window.width-20 and window.y+20 < y < window.y+window.height-20
 
 
+def afk_scope(picker):
+    preferences = getattr(picker, 'preferences', None)
+    return preferences.data.get('afk_scope', 'always') if preferences is not None else 'always'
+
+
 def background_allowed(picker):
     """The user can turn off the brief focus switch; then anti-AFK waits for GFN focus."""
-    preferences = getattr(picker, 'preferences', None)
-    return preferences is None or preferences.data.get('afk_background', True)
+    return afk_scope(picker) != 'focused'
+
+
+def desktop_allowed(picker):
+    """'always' may also switch to GFN's virtual desktop for a moment and back."""
+    return afk_scope(picker) == 'always'
+
+
+def hwnd_of(window):
+    try:
+        return int(window.address.split('.')[0], 16)
+    except ValueError:
+        return 0
+
+
+def nearby(games):
+    """GFN windows on the desktop being shown; the rest are on other virtual desktops."""
+    return [game for game in games if desktops.on_current(hwnd_of(game))]
 
 
 def maybe_afk(picker, now):
@@ -182,12 +205,19 @@ def maybe_afk(picker, now):
             # Nudge soon after the user returns to GFN instead of switching focus.
             _afk_due = now + AFK_RETRY
             return
-        target = games[0]
+        here = nearby(games)
+        if not here and not desktop_allowed(picker):
+            _afk_due = now + AFK_RETRY  # Waits until GFN is on this desktop or focused.
+            return
+        target = (here or games)[0]
     if idle < AFK_QUIET_MS:
         _afk_due = now + AFK_RETRY
         return
     _afk_due = now + AFK_INTERVAL
-    _brief_nudge(picker, target, switch=not focused)
+    if not focused and not desktops.on_current(hwnd_of(target)):
+        _desktop_nudge(picker, target)
+    else:
+        _brief_nudge(picker, target, switch=not focused)
 
 
 def _nudge_in_place(picker, window):
@@ -204,12 +234,15 @@ def _nudge_in_place(picker, window):
     picker.GLib.timeout_add(150, restore)
 
 
-def _brief_nudge(picker, target, switch):
+def _brief_nudge(picker, target, switch, restore_focus=True, done=None):
     """Bring GFN forward for a moment, nudge the pointer inside it, then put
-    focus, pointer and minimized state back exactly as the user left them."""
+    focus, pointer and minimized state back exactly as the user left them.
+
+    done runs last, also when the nudge is abandoned; restore_focus=False leaves handing
+    focus back to it (the desktop switch does that once it is back on the user's desktop)."""
     global _afk_switching, _afk_due
-    hwnd = int(target.address.split('.')[0], 16)
-    previous = foreground_hwnd()
+    hwnd = hwnd_of(target)
+    previous = foreground_hwnd() if restore_focus else 0
     try:
         home = cursor_position()
         minimized = switch and is_minimized(hwnd)
@@ -219,9 +252,13 @@ def _brief_nudge(picker, target, switch):
             if minimized:
                 show_window(hwnd, SW_SHOWMINNOACTIVE)
             _afk_due = time.monotonic() + AFK_RETRY
+            if done:
+                done()
             return
     except (OSError, login.LoginError):
         _afk_due = time.monotonic() + AFK_RETRY
+        if done:
+            done()
         return
     _afk_switching = True
     state = dict(center=None, nudged=False)
@@ -243,6 +280,8 @@ def _brief_nudge(picker, target, switch):
             pass
         finally:
             _afk_switching = False
+            if done:
+                done()
         return False
 
     def act():
@@ -262,6 +301,65 @@ def _brief_nudge(picker, target, switch):
     picker.GLib.timeout_add(AFK_SETTLE_MS if switch else 0, act)
 
 
+def _desktop_nudge(picker, target):
+    """GFN is on another virtual desktop: switch there, nudge it like a background GFN window,
+    then switch back and hand focus back. Every step gives up if the user moves on."""
+    global _afk_switching, _afk_due
+    hwnd = hwnd_of(target)
+    home, away = desktops.current_desktop(), desktops.desktop_of(hwnd)
+    steps = desktops.distance_to(away)
+    previous = foreground_hwnd()
+    if not steps:
+        _afk_due = time.monotonic() + AFK_RETRY
+        return
+    try:
+        desktops.switch_by(steps)
+    except (OSError, login.LoginError):
+        _afk_due = time.monotonic() + AFK_RETRY
+        return
+    _afk_switching = True
+    deadline = time.monotonic() + DESKTOP_WAIT_S
+
+    def come_back():
+        global _afk_switching
+        _afk_switching = True
+        try:
+            # Only undo our own switch: if the user went to another desktop, stay there.
+            if desktops.current_desktop() == away:
+                desktops.switch_by(-steps)
+        except (OSError, login.LoginError):
+            _afk_switching = False
+            return
+        back_by = time.monotonic() + DESKTOP_WAIT_S
+
+        def settled():
+            global _afk_switching
+            if desktops.current_desktop() != home and time.monotonic() < back_by:
+                return True
+            try:
+                if previous and desktops.current_desktop() == home and foreground_hwnd() != previous:
+                    bring_to_front(previous)
+            except (OSError, login.LoginError):
+                pass
+            _afk_switching = False
+            return False
+        picker.GLib.timeout_add(100, settled)
+
+    def arrived():
+        global _afk_switching, _afk_due
+        if desktops.on_current(hwnd):
+            _afk_switching = False
+            _brief_nudge(picker, target, switch=True, restore_focus=False, done=come_back)
+            return False
+        if time.monotonic() < deadline:
+            return True
+        _afk_due = time.monotonic() + AFK_RETRY
+        come_back()
+        return False
+
+    picker.GLib.timeout_add(100, arrived)
+
+
 def show_afk(picker, window, now, calibrating=False):
     """Keep the anti-AFK HUD in step with the timer; never cover the popup or another HUD."""
     widget = getattr(picker, 'afk_widget', None)
@@ -273,13 +371,24 @@ def show_afk(picker, window, now, calibrating=False):
             widget.hide()
         return
     focused = login.is_gfn_session(window)
-    game = window if focused else next(iter(all_windows(include_minimized=True)), window)
+    games = [] if focused else all_windows(include_minimized=True)
+    here = nearby(games)
+    game = window if focused else next(iter(here or games), window)
     if widget is None:
         from ui_afk import AfkWidget
         widget = picker.afk_widget = AfkWidget(picker)
     started = _afk_started if _afk_started is not None else now
-    mode = 'focused' if focused else 'background' if background_allowed(picker) else 'paused'
+    if focused:
+        mode = 'focused'
+    elif not background_allowed(picker):
+        mode = 'paused'
+    elif here or not games:
+        mode = 'background'
+    else:
+        mode = 'desktop' if desktop_allowed(picker) else 'elsewhere'
     widget.set_state(game, now - started, _afk_due - now, mode)
+    if not _afk_switching:
+        desktops.keep_on_current(widget.window)  # The HUD follows the user to any desktop.
 
 
 def monitor_vpn(picker, window):

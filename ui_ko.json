@@ -333,7 +333,6 @@
   "Next input in {time}": "다음 입력까지 {time}",
   "Next input in {time} · background": "다음 입력까지 {time} · 백그라운드",
   "Paused · focus GFN": "일시 정지 · GFN 창을 선택하세요",
-  "Keep GFN alive in the background": "백그라운드에서도 GFN 유지",
   "Every 5 minutes, briefly switches to GeForce NOW to move the mouse, then switches back. Off: only works while GFN is focused.": "5분마다 GeForce NOW 창으로 잠깐 전환해 마우스를 움직이고 원래 창으로 돌아옵니다. 끄면 GFN 창이 선택되어 있을 때만 동작합니다.",
   "Anti-AFK has been on for {elapsed}. Turn it off from the F9 menu.": "자리 비움 방지가 {elapsed} 동안 켜져 있습니다. F9 메뉴에서 끌 수 있습니다.",
   "Calibrate login": "로그인 위치 보정",
@@ -504,7 +503,6 @@
   "When F9 opens this popup. Always: in any app. GeForce NOW running: while GFN is open. GeForce NOW focused: only while the GFN window is selected. GFN game running: while a game is detected in GFN.": "F9로 이 팝업을 열 수 있는 때입니다. 항상: 어떤 앱에서든. GFN 실행 중: GFN이 켜져 있을 때. GFN 창에 포커스: GFN 창이 선택되어 있을 때만. GFN 게임 실행 중: GFN에서 게임이 감지됐을 때.",
   "The first F9 in each game session runs that game's login macro instead of opening this popup, and asks for the account if there are several. It runs only while the game is focused. Off: F9 always opens the popup.": "게임 세션마다 첫 F9는 팝업 대신 그 게임의 로그인 매크로를 실행합니다. 계정이 여러 개면 고르도록 묻습니다. 게임 창이 선택되어 있을 때만 실행됩니다. 끄면 F9는 항상 팝업을 엽니다.",
   "When a normal macro finishes successfully, this popup opens again so you can run the next one. Login macros never reopen it.": "일반 매크로가 성공적으로 끝나면 다음 매크로를 바로 고를 수 있게 팝업이 다시 열립니다. 로그인 매크로 후에는 열리지 않습니다.",
-  "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 idle minutes. It waits while you are playing. On: if GFN is in the background, it switches to GFN for under a second, moves the mouse, then switches back. Off: it works only while GFN is focused.": "GFN은 약 8분 동안 입력이 없으면 연결을 끊기 때문에, 자리 비움 방지는 5분마다 마우스를 살짝 움직입니다. 플레이 중에는 기다립니다. 켜기: GFN이 뒤에 있으면 1초도 안 되게 GFN으로 전환해 마우스를 움직인 뒤 원래 창으로 돌아옵니다. 끄기: GFN 창이 선택되어 있을 때만 동작합니다.",
   "Global keys that work in any app, including GFN. Open / stop macros: opens this popup or stops a running macro. VPN on / off: connects or disconnects the VPN. Toggle hotspot: turns Windows Mobile Hotspot on or off.": "GFN을 포함한 어떤 앱에서든 작동하는 전역 단축키입니다. 매크로 열기 / 중지: 팝업을 열거나 실행 중인 매크로를 멈춥니다. VPN 연결 / 해제: VPN을 켜거나 끕니다. 핫스팟 켜기 / 끄기: Windows 모바일 핫스팟을 켜거나 끕니다.",
   "Pick a provider and country, then import its WireGuard .conf file (Get a WireGuard file shows where to download it). Use profile makes it the VPN that the VPN button and shortcut connect to.": "제공업체와 국가를 고른 뒤 WireGuard .conf 파일을 가져옵니다(받는 곳은 \"WireGuard 파일 받는 방법\"에 있습니다). \"이 프로필 사용\"을 누르면 VPN 버튼과 단축키가 이 프로필로 연결합니다.",
   "The VPN service connects with the selected profile when Windows starts, even if GFN Flow is closed.": "GFN Flow가 꺼져 있어도 Windows가 시작될 때 VPN 서비스가 선택한 프로필로 연결합니다.",
@@ -613,5 +611,16 @@
   "Press {key} in the game to start recording": "게임에서 {key}를 누르면 녹화 시작",
   "The game window must be in front.": "게임 창이 맨 앞에 있어야 합니다.",
   "Click to show only the icon.": "클릭하면 아이콘만 남깁니다.",
-  "Click to show details.": "클릭하면 자세히 표시합니다."
+  "Click to show details.": "클릭하면 자세히 표시합니다.",
+  "Not on another desktop": "다른 데스크톱에서는 안 함",
+  "Only while GFN is in front": "GFN이 앞에 있을 때만",
+  "Keep GFN alive": "GFN 연결 유지",
+  "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 idle minutes. It waits while you are playing. Always: if GFN is behind other windows or on another virtual desktop, it switches there for about a second and back. Not on another desktop: only switches to GFN on the desktop you are using. Only while GFN is in front: never switches.": "자리 비움 방지는 GFN이 약 8분 동안 입력이 없으면 연결을 끊기 때문에 5분마다 마우스를 살짝 움직입니다. 플레이 중에는 기다립니다. 항상: GFN이 다른 창 뒤나 다른 가상 데스크톱에 있으면 약 1초 동안 그쪽으로 전환했다가 돌아옵니다. 다른 데스크톱에서는 안 함: 지금 쓰는 데스크톱에 있는 GFN으로만 전환합니다. GFN이 앞에 있을 때만: 전환하지 않습니다.",
+  "Paused · GFN is on another desktop": "일시 정지 · GFN이 다른 데스크톱에 있음",
+  "Next input in {time} · other desktop": "다음 입력까지 {time} · 다른 데스크톱",
+  "Open GFN Flow": "GFN Flow 열기",
+  "Hide GFN Flow": "GFN Flow 숨기기",
+  "VPN": "VPN",
+  "Mobile Hotspot": "모바일 핫스팟",
+  "Exit": "종료"
 }

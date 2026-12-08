@@ -105,6 +105,7 @@ class Picker:
         self.restart_confirmation = None
         self.login_choice = None
         self.tool_status = dict(vpn=False, afk=False) if preview else dict(vpn=None, afk=None)
+        self.focus_hidden_at = 0.0
         self.tool_polling = False
         self.width = width
         self.height = height
@@ -232,7 +233,7 @@ class Picker:
                 GLib.timeout_add(500, self.windows_tools_tick)
                 self.tray = Gtk.StatusIcon.new_from_icon_name('input-gaming-symbolic')
                 self.tray.set_tooltip_text(f'GFN Flow · {self.shortcut_name("picker")}')
-                self.tray.connect('activate', lambda *_: self.toggle())
+                self.tray.connect('activate', lambda *_: self.tray_activate())
                 self.tray.connect('popup-menu', self.tray_menu)
                 self.window.connect('focus-out-event', self.windows_focus_out)
                 print(f'Macro Studio ready. Registered {len(self.hotkeys.bound)}/3 hotkeys.', flush=True)
@@ -242,22 +243,36 @@ class Picker:
             self.gamepad = GamepadInput(self)
             GLib.timeout_add(40, self.gamepad.poll)
 
-    def tray_menu(self, icon, button, timestamp):
-        menu = self.Gtk.Menu()
-        for label, action in [('GFN Flow', self.toggle), ('Macro Studio', self.manage),
-                              ('Settings', self.show_settings), ('Mobile Hotspot', self.hotspot_action),
-                              ('Exit', self.shutdown)]:
-            item = self.Gtk.MenuItem(label=self.tr(label))
-            item.connect('activate', lambda _, callback=action: callback())
-            menu.append(item)
-        menu.show_all()
-        menu.popup(None, None, self.Gtk.StatusIcon.position_menu, icon, button, timestamp)
+    def tray_menu(self, *_):
+        from windows_tray import popup
+        try:
+            popup(self)
+        except OSError as exc:
+            print(f'Tray menu unavailable: {exc}', flush=True)
+
+    def tray_activate(self):
+        # Clicking the tray icon takes focus from the popup, which hides it first; that click
+        # means "hide", not "open again".
+        if time.monotonic() - self.focus_hidden_at < .4:
+            return
+        self.toggle()
+
+    def tray_settings(self):
+        if not self.window.get_visible():
+            self.open(auto=False)
+            if not self.window.get_visible():
+                return  # A pending recording or review took the popup's place.
+        self.show_settings()
+
+    def afk_action(self):
+        self.run_command([str(Path.home() / '.local/bin/gfn-anti-afk'), 'toggle'], 'Anti-AFK toggled')
 
     def windows_focus_out(self, *_):
         def check():
             if (self.window.get_visible() and not self.window.has_toplevel_focus()
                     and self.Gtk.grab_get_current() is None
                     and not (self.settings_page and self.settings_page.vpn.chooser)):
+                self.focus_hidden_at = time.monotonic()
                 self.hide()
             return False
         self.GLib.timeout_add(150, check)
@@ -1369,8 +1384,7 @@ class Picker:
         tools.get_accessible().set_name('Utilities')
         self.tool_buttons = dict(
             vpn=self.button('VPN', self.vpn_action),
-            afk=self.button('Toggle anti-AFK', lambda: self.run_command(
-                [str(Path.home() / '.local/bin/gfn-anti-afk'), 'toggle'], 'Anti-AFK toggled')))
+            afk=self.button('Toggle anti-AFK', self.afk_action))
         from ui_vpn_hover import VpnHover
         self.vpn_hover = VpnHover(self, self.tool_buttons['vpn'])
         for button in self.tool_buttons.values():
