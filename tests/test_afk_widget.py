@@ -33,6 +33,11 @@ class AfkWidgetTests(unittest.TestCase):
         self.assertIn('F9 menu', self.hud.window.get_accessible().get_description())
         self.assertIsNone(self.hud.shortcut.get_parent())
 
+    def test_running_past_an_hour_shows_hours(self):
+        self.hud.set_state(self.game, 2 * 3600 + 5 * 60 + 7, 30, 'focused')
+        self.assertEqual(self.hud.clock.get_text(), '2:05:07')
+        self.assertIn('2:05:07', self.hud.window.get_tooltip_text())
+
     def test_background_state_and_korean_text(self):
         self.picker.localizer.set_language('ko')
         self.hud.set_state(self.game, 5, -3, 'background')

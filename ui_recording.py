@@ -7,7 +7,11 @@ from ui_popup import monitor_size
 
 
 def elapsed_text(seconds):
+    """MM:SS, and H:MM:SS from one hour on (anti-AFK runs for hours)."""
     seconds = max(0, int(seconds))
+    hours, rest = divmod(seconds, 3600)
+    if hours:
+        return f'{hours}:{rest // 60:02d}:{rest % 60:02d}'
     return f'{seconds // 60:02d}:{seconds % 60:02d}'
 
 

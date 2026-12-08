@@ -179,8 +179,8 @@ class RecordingWidgetTests(unittest.TestCase):
         self.assertEqual(recording_margins(geometry, workarea, [monitor]), (58, 38))
 
     def test_elapsed_format(self):
-        self.assertEqual([elapsed_text(s) for s in (-1, 0, 59, 60, 300)],
-                         ['00:00', '00:00', '00:59', '01:00', '05:00'])
+        self.assertEqual([elapsed_text(s) for s in (-1, 0, 59, 60, 300, 3599, 3600, 3909, 36000 + 61)],
+                         ['00:00', '00:00', '00:59', '01:00', '05:00', '59:59', '1:00:00', '1:05:09', '10:01:01'])
 
 
 if __name__ == '__main__':
