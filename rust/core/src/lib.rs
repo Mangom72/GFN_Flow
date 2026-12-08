@@ -11,6 +11,7 @@ pub mod keys;
 pub mod library;
 pub mod pattern;
 pub mod profiles;
+pub mod recorder;
 pub mod runner;
 pub mod settings;
 pub mod steps;

@@ -69,6 +69,15 @@ fn special_vk(code: u16) -> Option<u16> {
     })
 }
 
+/// The evdev code of a physical key from a low-level hook event, the inverse of playback.
+pub fn evdev_code(vk: u32, scan: u32, flags: u32) -> Option<u16> {
+    if let Some(code) = (0..=255u16).find(|c| special_vk(*c).map(u32::from) == Some(vk)) {
+        return Some(code);
+    }
+    let code = if flags & 1 != 0 { (0..=255u16).find(|c| extended(*c).map(u32::from) == Some(scan))? } else { u16::try_from(scan).ok()? };
+    (code != 0).then_some(code)
+}
+
 pub fn keyboard(vk: u16, scan: u16, flags: u32) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,

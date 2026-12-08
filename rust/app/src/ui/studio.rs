@@ -8,9 +8,9 @@ use gfn_core::settings::{shortcut_error, shortcut_label};
 use gfn_core::steps::parse_step;
 use gfn_windows::credentials::CredentialStore;
 
-use super::{ACCENT, DANGER, MUTED, Page, SUCCESS, Typed, danger, muted, primary, section, typed_key};
+use super::{ACCENT, DANGER, MUTED, Page, SUCCESS, Typed, danger, help, muted, primary, section, typed_key};
 use crate::controller::Command;
-use crate::model::{CaptureOwner, View};
+use crate::model::{CaptureOwner, RecordRequest, RecordResult, View};
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Tab {
@@ -29,6 +29,13 @@ struct Draft {
     password: String,
     capturing: bool,
     confirm_delete: bool,
+    /// The recording page replaces the form while it is open.
+    recording: bool,
+    record_keyboard: bool,
+    record_mouse: bool,
+    record_replace: bool,
+    /// The actions, action delay and login limit from before the last recording.
+    record_undo: Option<(String, i64, i64)>,
 }
 
 #[derive(Default)]
@@ -47,6 +54,16 @@ impl State {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        if self.draft.is_none() {
+            // The editor that asked for this recording is gone: nothing to merge into.
+            if let Some(result) = page.m.record_result.take() {
+                self.say(result.reason, false);
+                page.cmd(Command::AcknowledgeRecording);
+            }
+            if let Some(notice) = page.m.record_notice.take() {
+                self.say(notice, true);
+            }
+        }
         if self.draft.is_some() {
             self.editor(ui, page);
             return;
@@ -257,11 +274,28 @@ impl State {
             password: String::new(),
             capturing: false,
             confirm_delete: false,
+            recording: false,
+            record_keyboard: true,
+            record_mouse: true,
+            record_replace: true,
+            record_undo: None,
         });
     }
 
     fn editor(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         let Some(mut draft) = self.draft.take() else { return };
+        if let Some(result) = page.m.record_result.take() {
+            self.accept_recording(page, &mut draft, result);
+        }
+        if let Some(notice) = page.m.record_notice.take() {
+            draft.recording = true;
+            self.say(notice, true);
+        }
+        if draft.recording {
+            self.record_page(ui, page, &mut draft);
+            self.draft = Some(draft);
+            return;
+        }
         let mut keep = true;
         ui.horizontal(|ui| {
             if ui.button("←").on_hover_text(page.tr("Back")).clicked() {
@@ -336,6 +370,17 @@ impl State {
             if let Some(error) = &steps_error {
                 ui.label(RichText::new(error).color(DANGER).size(12.0));
             }
+            ui.horizontal(|ui| {
+                if draft.record_undo.is_some()
+                    && ui.button(page.tr("Discard recording")).on_hover_text(page.tr("Discard recording and restore the actions from before it")).clicked()
+                    && let Some((steps, delay, limit)) = draft.record_undo.take()
+                {
+                    draft.steps = steps;
+                    draft.m.step_delay = delay;
+                    draft.m.login_limit = limit;
+                    self.say("Recording discarded. Previous draft actions restored.", false);
+                }
+            });
             if !draft.is_new {
                 ui.add_space(8.0);
                 if draft.confirm_delete {
@@ -375,15 +420,120 @@ impl State {
                 keep = false;
                 self.status.clear();
             }
+            if ui.button(page.tr("Record actions")).on_hover_text(page.tr("Recording options")).clicked() {
+                draft.recording = true;
+                self.status.clear();
+            }
             if !draft.is_new && page.m.game.is_some() && ui.button(page.tr("Run")).clicked() {
                 page.cmd(Command::Run { id: draft.m.id.clone(), full: false, account: None });
             }
         });
         if keep {
             self.draft = Some(draft);
-        } else if draft.capturing {
-            page.cmd(Command::Capture(None));
+        } else {
+            if draft.capturing {
+                page.cmd(Command::Capture(None));
+            }
+            page.cmd(Command::AcknowledgeRecording);
         }
+    }
+
+    /// Recording options and Arm / Cancel; F9 in the game then starts and stops capture.
+    fn record_page(&mut self, ui: &mut egui::Ui, page: &mut Page, draft: &mut Draft) {
+        let armed = page.m.armed();
+        let running = page.m.recording.is_some() && !armed;
+        let mut back = false;
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!running, egui::Button::new("←")).on_hover_text(page.tr("Back")).clicked() {
+                back = true;
+            }
+            super::heading(ui, page.tr("Record actions"));
+        });
+        if !running && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            back = true;
+        }
+        if !self.status.is_empty() {
+            ui.label(RichText::new(page.tr(&self.status)).color(if self.error { DANGER } else { MUTED }).size(12.0));
+        }
+        muted(ui, page.tr(if armed { "Recording armed. Return to your game and press F9." } else { "Esc is recorded. F9 starts/stops recording." }));
+        ui.add_space(6.0);
+        ui.add_enabled_ui(!armed && !running, |ui| {
+            ui.checkbox(&mut draft.record_keyboard, page.tr("Keyboard")).on_hover_text(page.tr("Record keyboard presses, releases and held keys"));
+            ui.checkbox(&mut draft.record_mouse, page.tr("Mouse"))
+                .on_hover_text(page.tr("Record menu clicks, drags and scroll. Locked-camera movement is not supported."));
+            ui.add_space(4.0);
+            ui.label(page.tr("Add recorded actions"));
+            ui.radio_value(&mut draft.record_replace, true, page.tr("Replace current actions"));
+            ui.radio_value(&mut draft.record_replace, false, page.tr("Append to current actions"));
+        });
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(page.tr("Typed keys are captured. Use saved credentials for login.")).color(MUTED).size(12.0)).wrap());
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.horizontal(|ui| {
+                let title = if armed { "Cancel recording" } else { "Arm recording" };
+                if ui.add_enabled(!running, primary(page.tr(title))).clicked() {
+                    if armed {
+                        page.cmd(Command::CancelRecording);
+                    } else {
+                        match arm_request(draft) {
+                            Ok(request) => {
+                                self.status.clear();
+                                page.cmd(Command::ArmRecording(request));
+                            }
+                            Err(error) => self.say(error, true),
+                        }
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut detail = String::new();
+                    for line in [
+                        "Focus your matching game, then F9 starts/stops capture. Leaving the game stops it.",
+                        "Timing is preserved with a 0 ms action delay. Review, then Save; nothing is saved automatically.",
+                        "Use saved account/password actions for credentials. F9/F10/F12 are excluded. VPN, hotspot shortcuts and anti-AFK pause during recording. Limit: 5 minutes / 1,000 actions.",
+                        "Mouse capture supports menus, clicks, drags and scroll, not locked-camera movement.",
+                    ] {
+                        if !detail.is_empty() {
+                            detail.push_str("\n\n");
+                        }
+                        detail.push_str(&page.tr(line));
+                    }
+                    help(ui, &detail);
+                });
+            });
+        });
+        if back {
+            if armed {
+                page.cmd(Command::CancelRecording);
+            }
+            draft.recording = false;
+            self.status.clear();
+        }
+    }
+
+    /// Merge a finished recording into the draft, keeping the previous actions for undo.
+    fn accept_recording(&mut self, page: &Page, draft: &mut Draft, result: RecordResult) {
+        draft.recording = false;
+        let count = result.steps.len();
+        if count > 0 {
+            draft.record_undo = Some((draft.steps.clone(), draft.m.step_delay, draft.m.login_limit));
+            let mut lines: Vec<String> = if result.request.replace {
+                draft.m.login_limit = 0;
+                Vec::new()
+            } else {
+                draft.m.login_limit = result.request.prefix_limit;
+                result.request.prefix.clone()
+            };
+            lines.extend(result.steps);
+            draft.steps = lines.join("\n");
+            draft.m.step_delay = 0;
+        }
+        let source = if count > 0 {
+            "{reason} Added {count} actions to this draft. Review, then Save."
+        } else {
+            "{reason} No actions added; your draft is unchanged."
+        };
+        let text = gfn_core::i18n::format(&page.tr(source), &[("reason", &page.tr(&result.reason)), ("count", &count.to_string())]);
+        self.say(text, false);
     }
 
     fn shortcut(&mut self, ui: &mut egui::Ui, page: &mut Page, draft: &mut Draft) {
@@ -438,6 +588,48 @@ impl State {
             });
         });
     }
+}
+
+/// The Python editor's arm_recording checks, then what to record.
+fn arm_request(draft: &Draft) -> Result<RecordRequest, String> {
+    let pattern_text = draft.m.title_re.trim().to_string();
+    if pattern_text.is_empty() || draft.m.game.trim().is_empty() {
+        return Err("Choose a game in Settings before recording.".into());
+    }
+    if !pattern::is_valid(&pattern_text) {
+        return Err("Fix the game title pattern before recording.".into());
+    }
+    if !(draft.record_keyboard || draft.record_mouse) {
+        return Err("Choose keyboard or mouse recording.".into());
+    }
+    let delay = draft.m.step_delay;
+    if !(0..=10_000).contains(&delay) {
+        return Err("Action delay must be between 0 and 10000 ms.".into());
+    }
+    let mut prefix = Vec::new();
+    if !draft.record_replace {
+        for line in draft.steps.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            prefix.push(line.to_string());
+            if delay > 0 {
+                prefix.push(format!("wait:{delay}"));
+            }
+        }
+    }
+    let capacity = gfn_core::recorder::CAPACITY as i64 - prefix.len() as i64;
+    if capacity < 10 {
+        return Err("Not enough space to append. Choose Replace current actions or remove some actions.".into());
+    }
+    Ok(RecordRequest {
+        pattern: pattern_text,
+        width: draft.m.ref_width,
+        height: draft.m.ref_height,
+        keyboard: draft.record_keyboard,
+        mouse: draft.record_mouse,
+        replace: draft.record_replace,
+        capacity: capacity as usize,
+        prefix,
+        prefix_limit: draft.m.login_limit * if delay > 0 { 2 } else { 1 },
+    })
 }
 
 fn default_name(page: &Page, kind: &str, game: &str) -> String {

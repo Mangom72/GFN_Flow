@@ -5,28 +5,31 @@
 //! Lock rule: never hold the model lock while calling into the popup window (show, hide,
 //! focus); the UI thread locks the model on every frame.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use gfn_core::detection::{Game, Window, candidates, pattern_matches, session_key};
 use gfn_core::library::atomic_write;
 use gfn_core::profiles::{self, LegacyProfiles, Profile, detect_profile};
+use gfn_core::recorder::{self, Hint};
 use gfn_core::runner::{Cancel, Progress, Runner};
 use gfn_core::settings::{Chord, shortcut_chord};
 use gfn_core::{Error, Result};
 use gfn_windows::credentials::{CredentialStore, legacy_account};
-use gfn_windows::hotkeys::{HotkeyEvent, Hotkeys};
+use gfn_windows::hotkeys::{CALIBRATION_CHORD, HotkeyEvent, Hotkeys};
 use gfn_windows::hud::{Dot, Hud, HudContent};
-use gfn_windows::input::WinDevice;
+use gfn_windows::input::{WinDevice, cursor_position};
+use gfn_windows::recording::InputDevices;
 use gfn_windows::tray::{MenuItem, Tray, TrayEvent};
 use gfn_windows::window::{active_window, all_windows, gfn_process_running};
 use gfn_windows::paths;
 use serde_json::json;
 
-use crate::model::{CaptureOwner, LoginChoice, Model, Outcome, Playback, View};
+use crate::model::{CaptureOwner, LoginChoice, Model, Outcome, Playback, RecordRequest, RecordResult, Recording, View};
 use crate::popup;
 use crate::tools::afk::{Afk, Scope};
 use crate::tools::{elapsed_text, hotspot, restart, vpn};
@@ -54,6 +57,10 @@ pub enum Command {
     LibraryChanged,
     SettingsChanged,
     AfkCompact,
+    ArmRecording(RecordRequest),
+    CancelRecording,
+    /// The editor merged and showed the last recording.
+    AcknowledgeRecording,
 }
 
 pub enum Event {
@@ -64,6 +71,8 @@ pub enum Event {
     Progress(Progress),
     Finished { message: String, reopen: bool, outcome: Outcome, completed: u64, utility: bool },
     VpnStatus(Option<bool>),
+    RecordProgress { count: usize, hint: Option<Hint> },
+    Recorded { steps: Vec<String>, reason: String },
 }
 
 /// Something that wakes the UI to draw the model again.
@@ -79,6 +88,9 @@ pub struct Controller {
     afk: Afk,
     playback_hud: Option<Hud>,
     afk_hud: Option<Hud>,
+    record_hud: Option<Hud>,
+    record_stop: Option<Arc<AtomicBool>>,
+    record_stopped_at: Option<Instant>,
     cancel: Option<Arc<Cancel>>,
     focus_hidden_at: Option<Instant>,
     last_scan: Instant,
@@ -128,6 +140,9 @@ impl Controller {
             afk: Afk::default(),
             playback_hud: None,
             afk_hud: None,
+            record_hud: None,
+            record_stop: None,
+            record_stopped_at: None,
             cancel: None,
             focus_hidden_at: None,
             last_scan: Instant::now() - SCAN_EVERY,
@@ -277,6 +292,14 @@ impl Controller {
             Event::Finished { message, reopen, outcome, completed, utility } => {
                 self.finished(message, reopen, outcome, completed, utility)
             }
+            Event::RecordProgress { count, hint } => {
+                if let Some(Recording::Running { count: c, hint: h, .. }) = &mut self.lock().recording {
+                    *c = count;
+                    *h = hint;
+                }
+                self.update_record_hud();
+            }
+            Event::Recorded { steps, reason } => self.recorded(steps, reason),
             Event::VpnStatus(status) => {
                 self.status_polling = false;
                 let mut m = self.lock();
@@ -358,6 +381,9 @@ impl Controller {
                 self.changed();
             }
             Command::AfkCompact => self.toggle_afk_compact(),
+            Command::ArmRecording(request) => self.arm_recording(request),
+            Command::CancelRecording => self.cancel_recording(),
+            Command::AcknowledgeRecording => self.lock().record_review = false,
         }
     }
 
@@ -529,6 +555,17 @@ impl Controller {
             self.hide();
             return;
         }
+        if let Some(stop) = &self.record_stop {
+            stop.store(true, Ordering::SeqCst);
+            return;
+        }
+        if self.lock().record_review {
+            self.show_studio();
+            return;
+        }
+        if auto && self.record_stopped_at.is_some_and(|at| at.elapsed() < Duration::from_millis(300)) {
+            return; // A late stop key must never become an automatic login.
+        }
         if self.lock().busy {
             if auto
                 && let Some(cancel) = &self.cancel {
@@ -537,12 +574,18 @@ impl Controller {
             return;
         }
         let was_visible = popup::is_visible();
+        if auto && was_visible && self.lock().armed() {
+            self.hide(); // F9 returns input to the game; a later F9 starts capture.
+            return;
+        }
         self.scan();
         let active = active_window();
         enum Next {
             Hide,
             Nothing,
             Show,
+            Studio,
+            Record(RecordRequest),
             Run(String, bool),
             Login,
         }
@@ -555,7 +598,16 @@ impl Controller {
             } else {
                 m.game = m.sessions.select(&active);
                 let focused_game = m.game.as_ref().is_some_and(|g| g.0.address == active.address);
-                if auto && m.pending.is_some() {
+                if let Some(Recording::Armed(request)) = m.recording.clone() {
+                    if auto && focused_game && request.matches(&active) {
+                        Next::Record(request)
+                    } else {
+                        if auto {
+                            m.record_notice = Some("Focus the matching game and press F9 to start recording.".into());
+                        }
+                        Next::Studio
+                    }
+                } else if auto && m.pending.is_some() {
                     let id = m.pending.clone().unwrap_or_default();
                     let ready = m.library.get(&id).is_some_and(|mac| {
                         !mac.hidden && mac.enabled && focused_game && m.library.matching(&active.title, false).iter().any(|x| x.id == id)
@@ -613,8 +665,219 @@ impl Controller {
             Next::Hide => self.hide(),
             Next::Nothing => {}
             Next::Show => self.show_popup(),
+            Next::Studio => self.show_studio(),
+            Next::Record(request) => self.start_recording(request),
             Next::Run(id, full) => self.run_macro(&id, full, None),
             Next::Login => self.run_login(false),
+        }
+    }
+
+    /// Open the popup on Macro Studio (the editor keeps its draft).
+    fn show_studio(&mut self) {
+        {
+            let mut m = self.lock();
+            m.view = View::Studio;
+            m.requested_view = Some(View::Studio);
+        }
+        self.show_popup();
+        gfn_windows::window::bring_to_front(popup::handle().unwrap_or(std::ptr::null_mut()));
+    }
+
+    // ----- recording -----
+
+    fn set_macro_blocked(&self, blocked: bool) {
+        if let Some(hotkeys) = &self.hotkeys {
+            hotkeys.shared.macro_blocked.store(blocked, Ordering::SeqCst);
+        }
+    }
+
+    fn arm_recording(&mut self, request: RecordRequest) {
+        {
+            let mut m = self.lock();
+            if m.busy {
+                m.record_notice = Some("Stop playback before recording.".into());
+                drop(m);
+                self.changed();
+                return;
+            }
+            m.pending = None;
+            m.recording = Some(Recording::Armed(request));
+            m.message = "Recording armed. Focus the matching game and press F9 to start. Press F9 again to stop.".into();
+        }
+        self.set_macro_blocked(true);
+        self.hide();
+        self.update_record_hud();
+        self.update_tray();
+    }
+
+    fn cancel_recording(&mut self) {
+        let cancelled = {
+            let mut m = self.lock();
+            let armed = m.armed();
+            if armed {
+                m.recording = None;
+            }
+            armed
+        };
+        if cancelled {
+            self.set_macro_blocked(false);
+            if let Some(hud) = &self.record_hud {
+                hud.hide();
+            }
+            self.changed();
+        }
+    }
+
+    fn start_recording(&mut self, request: RecordRequest) {
+        let (profiles, game, ignored) = {
+            let m = self.lock();
+            let mut ignored: HashSet<Chord> = m.app_shortcuts().iter().filter_map(|l| shortcut_chord(l)).collect();
+            ignored.insert(CALIBRATION_CHORD);
+            (m.profiles.clone(), m.game.clone(), ignored)
+        };
+        let Some(game) = game else { return };
+        if let Err(error) = Self::verify_target(&profiles, Some(&game)) {
+            let message = format!("Action stopped: {error}");
+            {
+                let mut m = self.lock();
+                m.record_notice = Some(message.clone());
+                m.message = message;
+            }
+            self.show_studio();
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.record_stop = Some(stop.clone());
+        {
+            let mut m = self.lock();
+            m.busy = true;
+            m.recording = Some(Recording::Running { request: request.clone(), started: Instant::now(), count: 0, hint: None });
+        }
+        if popup::is_visible() {
+            self.hide();
+        }
+        self.update_record_hud();
+        self.update_tray();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let options = recorder::Options {
+                keyboard: request.keyboard,
+                mouse: request.mouse,
+                capacity: request.capacity,
+                reserved_keys: Vec::new(),
+            };
+            let verify = || {
+                let active = Self::verify_target(&profiles, Some(&game))?;
+                if !request.matches(&active) {
+                    return Err(Error::msg("Game changed."));
+                }
+                Ok(active)
+            };
+            let point = |window: &Window| {
+                cursor_position().ok().and_then(|c| recorder::reference_point(window, request.width, request.height, c))
+            };
+            let progress_events = events.clone();
+            let (steps, reason) = recorder::record(
+                &options,
+                &stop,
+                |keyboard, mouse| Ok(Box::new(InputDevices::open(keyboard, mouse, ignored)?) as Box<dyn recorder::Source>),
+                verify,
+                point,
+                |count, _elapsed, hint| {
+                    let _ = progress_events.send(Event::RecordProgress { count, hint });
+                },
+            );
+            let _ = events.send(Event::Recorded { steps, reason });
+        });
+    }
+
+    fn recorded(&mut self, steps: Vec<String>, reason: String) {
+        let explicit = self.record_stop.take().is_some_and(|stop| stop.load(Ordering::SeqCst));
+        self.record_stopped_at = Some(Instant::now());
+        self.set_macro_blocked(false);
+        if let Some(hud) = &self.record_hud {
+            hud.hide();
+        }
+        {
+            let mut m = self.lock();
+            m.busy = false;
+            m.message = reason.clone();
+            if let Some(Recording::Running { request, .. }) = m.recording.take() {
+                m.record_result = Some(RecordResult { steps, reason, request });
+                m.record_review = true;
+            }
+        }
+        self.update_tray();
+        // Focus, device and limit stops keep the draft ready without opening over another
+        // app; the next F9 opens the review.
+        if explicit {
+            self.show_studio();
+        }
+        self.changed();
+    }
+
+    fn record_content(&self) -> Option<(HudContent, Option<Window>)> {
+        let m = self.lock();
+        let key = m.shortcut_name("picker");
+        let anchor = m.game.as_ref().map(|g| g.0.clone());
+        let content = match m.recording.as_ref()? {
+            Recording::Armed(_) => {
+                let count = i18n_format(&m.tr("Press {key} in the game to start recording"), &[("key", key.clone())]);
+                let detail = m.tr("The game window must be in front.");
+                HudContent {
+                    dot: Dot::Record,
+                    clock: String::new(),
+                    tooltip: format!("{count} {detail}"),
+                    count,
+                    key: String::new(),
+                    stats: Vec::new(),
+                    detail,
+                    compact: false,
+                    width: 300,
+                }
+            }
+            Recording::Running { started, count, hint, .. } => {
+                let elapsed = elapsed_text(started.elapsed().as_secs());
+                let source = if *count == 1 { "{count} action" } else { "{count} actions" };
+                let detail = match hint {
+                    None => m.tr("Waiting for input"),
+                    Some((template, values)) => {
+                        let values: Vec<(&str, String)> = values
+                            .iter()
+                            .map(|(k, v)| (k.as_str(), if k == "button" { m.tr(v) } else { v.clone() }))
+                            .collect();
+                        i18n_format(&m.tr(template), &values)
+                    }
+                };
+                HudContent {
+                    dot: Dot::Record,
+                    clock: elapsed.clone(),
+                    count: i18n_format(&m.tr(source), &[("count", count.to_string())]),
+                    key,
+                    stats: Vec::new(),
+                    detail,
+                    compact: false,
+                    width: 260,
+                    tooltip: i18n_format(&m.tr("{elapsed} elapsed, {count} actions. Press F9 to stop recording."), &[
+                        ("elapsed", elapsed),
+                        ("count", count.to_string()),
+                    ]),
+                }
+            }
+        };
+        Some((content, anchor))
+    }
+
+    fn update_record_hud(&mut self) {
+        let Some((content, anchor)) = self.record_content() else { return };
+        if self.record_hud.is_none() {
+            self.record_hud = Hud::new("Recording progress", false);
+        }
+        let Some(hud) = &self.record_hud else { return };
+        if hud.is_visible() {
+            hud.update(content);
+        } else if let Some(game) = anchor {
+            hud.show(content, (game.x, game.y, game.width, game.height));
         }
     }
 
@@ -1155,6 +1418,9 @@ impl Controller {
         if self.afk.switching() {
             return;
         }
+        if matches!(self.lock().recording, Some(Recording::Running { .. })) {
+            self.update_record_hud();
+        }
         // Playback HUD: keep the clock alive, then drop the result after a moment.
         let (running, finished_at) = {
             let m = self.lock();
@@ -1216,6 +1482,8 @@ fn describe(event: &Event) -> String {
         Event::Progress(_) => "progress".into(),
         Event::Finished { message, .. } => format!("finished {message}"),
         Event::VpnStatus(s) => format!("vpn {s:?}"),
+        Event::RecordProgress { count, .. } => format!("record progress {count}"),
+        Event::Recorded { steps, reason } => format!("recorded {} ({reason})", steps.len()),
     }
 }
 

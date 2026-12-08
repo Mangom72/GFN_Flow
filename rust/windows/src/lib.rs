@@ -9,6 +9,7 @@ pub mod hotkeys;
 pub mod hud;
 pub mod input;
 pub mod paths;
+pub mod recording;
 pub mod single;
 pub mod tray;
 pub mod window;

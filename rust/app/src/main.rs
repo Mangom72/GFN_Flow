@@ -104,6 +104,10 @@ fn run(initial: Option<String>) {
         reset_seq: 0,
         requested_view: None,
         startup_warning: false,
+        recording: None,
+        record_result: None,
+        record_review: false,
+        record_notice: None,
         snapshot: None,
         test_clicks: Vec::new(),
     }));

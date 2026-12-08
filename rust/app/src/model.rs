@@ -84,6 +84,42 @@ pub struct LoginChoice {
     pub choices: Vec<(String, String)>,
 }
 
+/// What the editor asked to record, kept until the recording is merged into its draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordRequest {
+    pub pattern: String,
+    pub width: i64,
+    pub height: i64,
+    pub keyboard: bool,
+    pub mouse: bool,
+    pub replace: bool,
+    pub capacity: usize,
+    /// Append mode: the draft's actions with the action delay written out as waits.
+    pub prefix: Vec<String>,
+    pub prefix_limit: i64,
+}
+
+impl RecordRequest {
+    pub fn matches(&self, window: &gfn_core::detection::Window) -> bool {
+        gfn_core::detection::gfn_app_class(&window.window_class) && gfn_core::pattern::search(&self.pattern, &window.title)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Recording {
+    /// Waiting for F9 in the matching game.
+    Armed(RecordRequest),
+    Running { request: RecordRequest, started: Instant, count: usize, hint: Option<gfn_core::recorder::Hint> },
+}
+
+/// A finished recording for the editor to merge.
+#[derive(Debug, Clone)]
+pub struct RecordResult {
+    pub steps: Vec<String>,
+    pub reason: String,
+    pub request: RecordRequest,
+}
+
 pub struct Model {
     pub settings: Settings,
     pub library: Library,
@@ -112,6 +148,12 @@ pub struct Model {
     /// A page the UI should switch to on its next frame.
     pub requested_view: Option<View>,
     pub startup_warning: bool,
+    pub recording: Option<Recording>,
+    pub record_result: Option<RecordResult>,
+    /// A recording waits for review: the next open shows the editor.
+    pub record_review: bool,
+    /// A message for the editor's recording panel.
+    pub record_notice: Option<String>,
     /// A test snapshot of the popup to save (`gfn-flow snap:<name>`).
     pub snapshot: Option<String>,
     /// Test clicks (`gfn-flow click:<x>,<y>`), in logical points.
@@ -172,6 +214,10 @@ impl Model {
 
     pub fn game_title(&self) -> Option<String> {
         self.game.as_ref().map(|(window, _)| game_name(&window.title))
+    }
+
+    pub fn armed(&self) -> bool {
+        matches!(self.recording, Some(Recording::Armed(_)))
     }
 
     pub fn warning(&self) -> bool {

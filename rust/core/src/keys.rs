@@ -40,6 +40,29 @@ pub fn definitions() -> &'static HashMap<String, u16> {
     })
 }
 
+/// Code → key name as the Python recorder names it: over the header's names in first-definition
+/// order, the last name for a code wins (`{code: name for name, code in definitions.items()}`).
+pub fn code_names() -> &'static HashMap<u16, String> {
+    static NAMES: OnceLock<HashMap<u16, String>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut order: Vec<String> = Vec::new();
+        for line in HEADER.lines() {
+            let Some(rest) = line.strip_prefix("#define") else { continue };
+            let Some(name) = rest.split_whitespace().next().and_then(|n| n.strip_prefix("KEY_")) else { continue };
+            if definitions().contains_key(name) && !order.iter().any(|o| o == name) {
+                order.push(name.to_string());
+            }
+        }
+        let mut names = HashMap::new();
+        for name in order {
+            if name != "MAX" {
+                names.insert(definitions()[&name], name);
+            }
+        }
+        names
+    })
+}
+
 fn parse_number(value: &str) -> Option<u16> {
     // Python's regex takes the leading number (hex or decimal) followed by a word boundary.
     if let Some(hex) = value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")) {
