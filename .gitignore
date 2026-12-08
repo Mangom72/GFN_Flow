@@ -12,3 +12,4 @@ settings.json
 ui-previews/
 preview-*.png
 assets/fonts/*.ttf
+/rust/target/

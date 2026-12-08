@@ -1,0 +1,18 @@
+//! GFN Flow core: everything that does not depend on the operating system.
+//!
+//! The data formats match the Python app exactly (library.json, settings.json, history.json,
+//! profiles.ini), so both versions read and write the same files.
+
+pub mod detection;
+pub mod error;
+pub mod history;
+pub mod i18n;
+pub mod keys;
+pub mod library;
+pub mod pattern;
+pub mod profiles;
+pub mod runner;
+pub mod settings;
+pub mod steps;
+
+pub use error::{Error, Result};
