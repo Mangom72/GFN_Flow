@@ -16,5 +16,9 @@ pub mod recorder;
 pub mod runner;
 pub mod settings;
 pub mod steps;
+pub mod vision;
+pub mod workflows;
 
 pub use error::{Error, Result};
+/// The image types visual workflows use, for the platform crates and the app.
+pub use image;

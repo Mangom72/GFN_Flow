@@ -6,6 +6,7 @@ mod settings;
 mod snapshot;
 mod studio;
 mod vpn;
+mod workflows;
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -162,6 +163,31 @@ impl eframe::App for App {
                 source: egui::MouseWheelSource::Unknown,
                 modifiers: egui::Modifiers::NONE,
             });
+            ctx.request_repaint();
+        }
+        // Controller navigation arrives as the keys the popup already understands.
+        let navs = self.model.lock().map(|mut m| std::mem::take(&mut m.nav)).unwrap_or_default();
+        if !navs.is_empty() {
+            use gfn_windows::gamepad::Nav;
+            let nothing_focused = ctx.memory(|m| m.focused().is_none());
+            for nav in navs {
+                let (key, shift) = match nav {
+                    // Arrows move between controls only once one has focus.
+                    Nav::Up | Nav::Down | Nav::Left | Nav::Right if nothing_focused => (egui::Key::Tab, false),
+                    Nav::Up => (egui::Key::ArrowUp, false),
+                    Nav::Down => (egui::Key::ArrowDown, false),
+                    Nav::Left => (egui::Key::ArrowLeft, false),
+                    Nav::Right => (egui::Key::ArrowRight, false),
+                    Nav::Previous => (egui::Key::Tab, true),
+                    Nav::Next => (egui::Key::Tab, false),
+                    Nav::Activate => (egui::Key::Enter, false),
+                    Nav::Back => (egui::Key::Escape, false),
+                };
+                let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+                for pressed in [true, false] {
+                    raw_input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+                }
+            }
             ctx.request_repaint();
         }
         let click = self.model.lock().ok().and_then(|mut m| (!m.test_clicks.is_empty()).then(|| m.test_clicks.remove(0)));

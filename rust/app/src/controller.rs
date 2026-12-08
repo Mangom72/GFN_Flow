@@ -5,7 +5,7 @@
 //! Lock rule: never hold the model lock while calling into the popup window (show, hide,
 //! focus); the UI thread locks the model on every frame.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,13 +14,17 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gfn_core::calibration;
 use gfn_core::detection::{Game, Window, candidates, pattern_matches, session_key};
-use gfn_core::library::atomic_write;
+use gfn_core::image::RgbImage;
+use gfn_core::library::{Library, Macro, atomic_write};
 use gfn_core::profiles::{self, LegacyProfiles, Profile, detect_profile};
 use gfn_core::recorder::{self, Hint};
 use gfn_core::runner::{Cancel, Progress, Runner};
 use gfn_core::settings::{Chord, shortcut_chord};
+use gfn_core::vision::{self, Detection};
+use gfn_core::workflows::{self, Step, Workflow, WorkflowRunner};
 use gfn_core::{Error, Result};
 use gfn_windows::credentials::{CredentialStore, legacy_account};
+use gfn_windows::gamepad::Gamepads;
 use gfn_windows::hotkeys::{CALIBRATION_CHORD, HotkeyEvent, Hotkeys};
 use gfn_windows::hud::{Dot, Hud, HudContent};
 use gfn_windows::input::{WinDevice, cursor_position};
@@ -30,7 +34,7 @@ use gfn_windows::window::{active_window, all_windows, gfn_process_running};
 use gfn_windows::paths;
 use serde_json::json;
 
-use crate::model::{CaptureOwner, LoginChoice, Model, Outcome, Playback, RecordRequest, RecordResult, Recording, View};
+use crate::model::{CaptureOwner, Delivered, LoginChoice, Model, Outcome, Playback, RecordRequest, RecordResult, Recording, View};
 use crate::popup;
 use crate::tools::afk::{Afk, Scope};
 use crate::tools::{elapsed_text, hotspot, restart, vpn, vpn_servers};
@@ -70,6 +74,15 @@ pub enum Command {
     VpnSearch,
     VpnSearchCancel,
     VpnLatency,
+    VisualStart(String),
+    VisualPause,
+    VisualResume,
+    VisualStop,
+    /// Capture the workflow's game for a template; the image comes back tagged with `token`.
+    VisualCapture { token: u64, pattern: String, width: i64, height: i64 },
+    /// Look for `step`'s template in the workflow's game, without sending input.
+    VisualTest { workflow: Box<Workflow>, step: Box<Step> },
+    VisualImport(u64),
 }
 
 pub enum Event {
@@ -88,6 +101,11 @@ pub enum Event {
     VpnMessage(String),
     VpnLatency { generation: u64, latency: Option<f64> },
     DialogClosed,
+    VisualProgress { state: String, step: usize, message: String },
+    VisualFinished,
+    VisualImage { token: u64, result: std::result::Result<RgbImage, String> },
+    VisualTested(std::result::Result<Option<Detection>, String>),
+    VisualImported { token: u64, result: std::result::Result<RgbImage, String> },
 }
 
 /// Something that wakes the UI to draw the model again.
@@ -121,6 +139,12 @@ pub struct Controller {
     status_polling: bool,
     utility_running: bool,
     profiles_stamp: Option<SystemTime>,
+    visual_cancel: Option<Arc<Cancel>>,
+    visual_game: Option<Game>,
+    /// Game sessions that already ran a workflow (workflow-sessions.json): an automatic
+    /// workflow starts once per session.
+    claims: BTreeSet<String>,
+    gamepads: Gamepads,
     quit: bool,
 }
 
@@ -142,6 +166,18 @@ pub fn load_legacy() -> LegacyProfiles {
 
 fn profiles_stamp() -> Option<SystemTime> {
     std::fs::metadata(paths::config_dir().join("profiles.ini")).and_then(|m| m.modified()).ok()
+}
+
+fn claims_path() -> PathBuf {
+    paths::config_dir().join("workflow-sessions.json")
+}
+
+fn load_claims() -> BTreeSet<String> {
+    std::fs::read_to_string(claims_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .map(|claims| claims.into_iter().collect())
+        .unwrap_or_default()
 }
 
 pub fn load_attempted() -> Vec<String> {
@@ -180,6 +216,10 @@ impl Controller {
             status_polling: false,
             utility_running: false,
             profiles_stamp: profiles_stamp(),
+            visual_cancel: None,
+            visual_game: None,
+            claims: load_claims(),
+            gamepads: Gamepads::new(),
             quit: false,
         }
     }
@@ -250,7 +290,7 @@ impl Controller {
     }
 
     fn shutdown(&mut self) {
-        if let Some(cancel) = &self.cancel {
+        for cancel in [&self.cancel, &self.visual_cancel].into_iter().flatten() {
             cancel.cancel();
         }
         for hud in [&self.playback_hud, &self.afk_hud].into_iter().flatten() {
@@ -385,6 +425,62 @@ impl Controller {
                     gfn_windows::window::bring_to_front(popup::handle().unwrap_or(std::ptr::null_mut()));
                 }
             }
+            Event::VisualProgress { state, step, message } => {
+                let mut m = self.lock();
+                if m.visual.active && !m.visual.paused {
+                    m.visual.state = state;
+                    m.visual.step = step;
+                    m.visual.message = message.clone();
+                    m.message = message;
+                }
+                drop(m);
+                self.changed();
+            }
+            Event::VisualFinished => self.visual_finished(),
+            Event::VisualImage { token, result } => {
+                let notice = match result {
+                    Ok(image) => {
+                        self.lock().visual.delivered = Some((token, Delivered::Image(image)));
+                        ("Captured game. Set crop coordinates, then Apply crop to save the template.".to_string(), false)
+                    }
+                    Err(error) => (error, true),
+                };
+                self.image_done(notice, true);
+            }
+            Event::VisualTested(result) => {
+                let notice = match result {
+                    Ok(None) => ("No match. No input sent.".to_string(), false),
+                    Ok(Some(found)) => {
+                        let template = self.lock().tr("Match at {x}, {y} · confidence {score}. No input sent.");
+                        let values = [("x", python_float(found.x)), ("y", python_float(found.y)), ("score", format!("{:.3}", found.score))];
+                        (i18n_format(&template, &values), false)
+                    }
+                    Err(error) => (error, true),
+                };
+                self.image_done(notice, true);
+            }
+            Event::VisualImported { token, result } => {
+                let notice = {
+                    let mut m = self.lock();
+                    let saved = result.and_then(|image| {
+                        let store = m.visual.store.as_ref().ok_or_else(|| "Visual workflows are unavailable.".to_string())?;
+                        store.save_image(&image).map_err(|e| e.to_string())
+                    });
+                    match saved {
+                        Ok(name) => {
+                            m.visual.delivered = Some((token, Delivered::Imported(name)));
+                            None
+                        }
+                        Err(error) if error.is_empty() => None, // The dialog was cancelled.
+                        Err(error) => Some((error, true)),
+                    }
+                };
+                self.lock().visual.busy = false;
+                if let Some(notice) = notice {
+                    self.lock().visual.notice = Some(notice);
+                }
+                self.changed();
+            }
             Event::VpnStatus(status) => {
                 self.status_polling = false;
                 let mut m = self.lock();
@@ -477,6 +573,28 @@ impl Controller {
             Command::VpnImport(selection) => self.vpn_import(selection),
             Command::VpnSearch => self.vpn_search(),
             Command::VpnSearchCancel => self.vpn_cancel.store(true, Ordering::SeqCst),
+            Command::VisualStart(id) => {
+                let game = {
+                    let m = self.lock();
+                    let pattern = m.visual.store.as_ref().and_then(|s| s.get(&id)).map(|w| w.game.clone()).unwrap_or_default();
+                    Self::visual_game_for(&m, &pattern)
+                };
+                match game {
+                    Ok(game) => {
+                        self.visual_start(&id, Some(game), false);
+                    }
+                    Err(error) => self.visual_notice(&error, true),
+                }
+            }
+            Command::VisualPause => self.visual_pause(),
+            Command::VisualResume => self.visual_resume(),
+            Command::VisualStop => self.visual_stop(),
+            Command::VisualCapture { token, pattern, width, height } => self.visual_image(token, pattern, Some((width, height)), None),
+            Command::VisualTest { workflow, step } => {
+                let pattern = workflow.game.clone();
+                self.visual_image(0, pattern, None, Some((*workflow, *step)));
+            }
+            Command::VisualImport(token) => self.visual_import(token),
             Command::VpnLatency => {
                 let generation = {
                     let mut m = self.lock();
@@ -627,6 +745,9 @@ impl Controller {
         if self.lock().busy && view != View::Picker {
             return;
         }
+        if view == View::Studio {
+            self.visual_pause();
+        }
         if !popup::is_visible() {
             self.open(false);
             if !popup::is_visible() {
@@ -694,6 +815,12 @@ impl Controller {
             return;
         }
         let was_visible = popup::is_visible();
+        if !was_visible {
+            // F9 in the game opens the panel and pauses; resuming is explicit.
+            self.visual_pause();
+        }
+        let visual_active = self.visual_cancel.is_some();
+        let visual_key = self.visual_game.as_ref().map(|g| session_key(&g.0, g.1.as_ref()));
         if auto && was_visible && self.lock().armed() {
             self.hide(); // F9 returns input to the game; a later F9 starts capture.
             return;
@@ -718,7 +845,7 @@ impl Controller {
             } else {
                 m.game = m.sessions.select(&active);
                 let focused_game = m.game.as_ref().is_some_and(|g| g.0.address == active.address);
-                if let Some(Recording::Armed(request)) = m.recording.clone() {
+                if let (Some(Recording::Armed(request)), false) = (m.recording.clone(), visual_active) {
                     if auto && focused_game && request.matches(&active) {
                         Next::Record(request)
                     } else {
@@ -727,7 +854,7 @@ impl Controller {
                         }
                         Next::Studio
                     }
-                } else if auto && m.pending.is_some() {
+                } else if auto && m.pending.is_some() && !visual_active {
                     let id = m.pending.clone().unwrap_or_default();
                     let ready = m.library.get(&id).is_some_and(|mac| {
                         !mac.hidden && mac.enabled && focused_game && m.library.matching(&active.title, false).iter().any(|x| x.id == id)
@@ -742,7 +869,7 @@ impl Controller {
                 } else {
                     let first_login = m.settings.bool("first_f9");
                     let mut next = None;
-                    if auto && first_login && focused_game {
+                    if auto && first_login && focused_game && !visual_active {
                         let game = m.game.clone();
                         if let (Some(automatic), Some(game)) = (m.library.auto_for(&active.title), game.as_ref())
                             && !m.sessions.attempted.contains(&session_key(&game.0, game.1.as_ref())) {
@@ -776,6 +903,9 @@ impl Controller {
                         } else {
                             DEFAULT_MESSAGE.into()
                         };
+                        if visual_key.is_some() && visual_key == m.game.as_ref().map(|g| session_key(&g.0, g.1.as_ref())) {
+                            m.message = "Visual workflow paused. Open Visual Workflows in Macro Studio to resume or stop.".into();
+                        }
                         Next::Show
                     }
                 }
@@ -794,6 +924,7 @@ impl Controller {
 
     /// Open the popup on Macro Studio (the editor keeps its draft).
     fn show_studio(&mut self) {
+        self.visual_pause();
         {
             let mut m = self.lock();
             m.view = View::Studio;
@@ -814,6 +945,12 @@ impl Controller {
     fn arm_recording(&mut self, request: RecordRequest) {
         {
             let mut m = self.lock();
+            if m.visual.active {
+                m.record_notice = Some("Stop the visual workflow before recording.".into());
+                drop(m);
+                self.changed();
+                return;
+            }
             if m.busy {
                 m.record_notice = Some("Stop playback before recording.".into());
                 drop(m);
@@ -1211,7 +1348,7 @@ impl Controller {
     fn vpn_search(&mut self) {
         let refusal = {
             let m = self.lock();
-            if m.vpn_panel.testing || m.busy {
+            if m.vpn_panel.testing || m.busy || m.visual.active {
                 return;
             }
             if m.vpn.is_none() {
@@ -1346,7 +1483,7 @@ impl Controller {
     fn run_shortcut_macro(&mut self, ids: &[String], address: &str) {
         {
             let m = self.lock();
-            if m.busy || m.login_choice.is_some() {
+            if m.busy || m.login_choice.is_some() || m.visual.active {
                 return;
             }
         }
@@ -1378,7 +1515,7 @@ impl Controller {
             let mut guard = self.lock();
             let m = &mut *guard;
             let Some(mac) = m.library.get(id).cloned() else { return };
-            if m.busy || mac.hidden || !mac.enabled {
+            if m.busy || mac.hidden || !mac.enabled || self.visual_cancel.is_some() {
                 return;
             }
             let game = m.game.clone();
@@ -1524,13 +1661,339 @@ impl Controller {
         self.changed();
     }
 
+    // ----- visual workflows -----
+
+    fn save_claims(&self) {
+        let _ = atomic_write(&claims_path(), &json!(self.claims));
+    }
+
+    /// The pattern workflows use for a detected game: its profile's, or its saved game's.
+    fn visual_pattern(m: &Model, game: &Game) -> Option<String> {
+        if let Some(profile) = &game.1 {
+            return Some(profile.title_re.clone());
+        }
+        let pattern = Library::game_pattern(&game.0.title);
+        m.library.game_options(&m.profiles).iter().any(|(_, p)| *p == pattern).then_some(pattern)
+    }
+
+    fn visual_blocked(m: &Model) -> bool {
+        m.busy || m.recording.is_some() || m.pending.is_some() || m.record_review || m.vpn_panel.testing || m.capture.is_some()
+    }
+
+    fn visual_notice(&self, text: &str, error: bool) {
+        self.lock().visual.notice = Some((text.to_string(), error));
+        self.changed();
+    }
+
+    /// Wait briefly for focus to return to the game after the popup hides, then check it.
+    fn verify_after_hide(profiles: &[Profile], game: &Game) -> Result<Window> {
+        let deadline = Instant::now() + Duration::from_millis(400);
+        loop {
+            match Self::verify_target(profiles, Some(game)) {
+                Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+                result => return result,
+            }
+        }
+    }
+
+    fn visual_start(&mut self, id: &str, game: Option<Game>, automatic: bool) -> bool {
+        let prepared = {
+            let guard = self.lock();
+            let m = &*guard;
+            if !m.visual.error.is_empty() || self.visual_cancel.is_some() || Self::visual_blocked(m) {
+                return false;
+            }
+            let Some(workflow) = m.visual.store.as_ref().and_then(|s| s.get(id)).cloned() else { return false };
+            let active = active_window();
+            let game = game.filter(|_| !automatic).or_else(|| m.sessions.games.get(&active.address).cloned());
+            let Some(game) = game else { return false };
+            if automatic && active.address != game.0.address {
+                return false;
+            }
+            let key = session_key(&game.0, game.1.as_ref());
+            let live = m.sessions.games.get(&game.0.address).map(|g| session_key(&g.0, g.1.as_ref()));
+            if live.as_ref() != Some(&key) || Self::visual_pattern(m, &game).as_deref() != Some(workflow.game.as_str()) {
+                return false;
+            }
+            if automatic && self.claims.contains(&key) {
+                return false;
+            }
+            (workflow, game, key, m.profiles.clone(), m.legacy.setting("TypeDelay", 20), m.legacy.setting("StepDelay", 15))
+        };
+        let (workflow, game, key, profiles, type_delay, step_delay) = prepared;
+        // A manual start releases the popup; an automatic one never takes focus.
+        if !automatic {
+            self.hide();
+        }
+        if let Err(error) = Self::verify_after_hide(&profiles, &game) {
+            let text = error.to_string();
+            {
+                let mut m = self.lock();
+                m.visual.state = "failed".into();
+                m.visual.message = text.clone();
+                m.message = text.clone();
+            }
+            self.visual_notice(&text, true);
+            return false;
+        }
+        self.claims.insert(key);
+        self.save_claims();
+        {
+            let mut m = self.lock();
+            if m.sessions.claim_first(Some(&game)) {
+                Self::persist(&m);
+            }
+            let message = "Visual workflow running. F9 opens the panel and pauses; resume explicitly from workflow controls.";
+            m.visual.active = true;
+            m.visual.paused = false;
+            m.visual.state = "running".into();
+            m.visual.step = 0;
+            m.visual.message = message.into();
+            m.message = message.into();
+        }
+        let cancel = Cancel::new();
+        self.visual_cancel = Some(cancel.clone());
+        self.visual_game = Some(game.clone());
+        self.set_macro_blocked(true);
+        let host = VisualHost { model: self.model.clone(), events: self.events.clone(), profiles, game, cancel: cancel.clone(), type_delay, step_delay };
+        let events = self.events.clone();
+        let spawned = std::thread::Builder::new().name("gfn-workflow".into()).spawn(move || {
+            // The runner reports the outcome through progress.
+            let _ = WorkflowRunner::new(&host, cancel).run(&workflow);
+            let _ = events.send(Event::VisualFinished);
+        });
+        if let Err(error) = spawned {
+            self.visual_finished();
+            let text = format!("Visual workflow could not start: {error}");
+            let mut m = self.lock();
+            m.visual.state = "failed".into();
+            m.visual.message = text;
+            return false;
+        }
+        self.update_tray();
+        self.changed();
+        true
+    }
+
+    fn visual_finished(&mut self) {
+        self.visual_cancel = None;
+        self.visual_game = None;
+        self.set_macro_blocked(false);
+        {
+            let mut m = self.lock();
+            m.visual.active = false;
+            m.visual.paused = false;
+        }
+        self.update_tray();
+        self.changed();
+    }
+
+    fn visual_pause(&mut self) {
+        let Some(cancel) = &self.visual_cancel else { return };
+        cancel.set_paused(true);
+        let mut m = self.lock();
+        if !m.visual.paused {
+            m.visual.paused = true;
+            m.visual.state = "paused".into();
+            m.visual.message = "Paused. Return focus to the game before resuming.".into();
+        }
+        drop(m);
+        self.changed();
+    }
+
+    fn visual_resume(&mut self) {
+        let (Some(cancel), Some(game)) = (self.visual_cancel.clone(), self.visual_game.clone()) else { return };
+        self.hide();
+        let profiles = self.lock().profiles.clone();
+        if let Err(error) = Self::verify_after_hide(&profiles, &game) {
+            self.visual_stop();
+            self.lock().message = error.to_string();
+            self.visual_notice(&error.to_string(), true);
+            return;
+        }
+        {
+            let mut m = self.lock();
+            m.visual.paused = false;
+            m.visual.state = "running".into();
+            m.visual.message = "Visual workflow running. F9 opens the panel and pauses; resume explicitly from workflow controls.".into();
+        }
+        cancel.set_paused(false);
+        self.changed();
+    }
+
+    fn visual_stop(&mut self) {
+        if let Some(cancel) = &self.visual_cancel {
+            cancel.cancel();
+            cancel.set_paused(false);
+        }
+    }
+
+    /// Drop claims of ended sessions, stop a workflow whose game went away or lost focus, and
+    /// start a game's automatic workflow once per session.
+    fn visual_reconcile(&mut self) {
+        let (live, profiles, blocked) = {
+            let m = self.lock();
+            if !m.visual.error.is_empty() {
+                return;
+            }
+            let live: BTreeSet<String> = m.sessions.games.values().map(|g| session_key(&g.0, g.1.as_ref())).collect();
+            (live, m.profiles.clone(), Self::visual_blocked(&m))
+        };
+        let claims: BTreeSet<String> = self.claims.intersection(&live).cloned().collect();
+        if claims != self.claims {
+            self.claims = claims;
+            self.save_claims();
+        }
+        if let Some(game) = self.visual_game.clone() {
+            let paused = self.lock().visual.paused;
+            if !live.contains(&session_key(&game.0, game.1.as_ref())) || (!paused && Self::verify_target(&profiles, Some(&game)).is_err()) {
+                self.visual_stop();
+            }
+            return;
+        }
+        if blocked || popup::is_visible() {
+            return;
+        }
+        let active = active_window();
+        let automatic = {
+            let m = self.lock();
+            m.sessions.games.get(&active.address).filter(|g| !self.claims.contains(&session_key(&g.0, g.1.as_ref()))).and_then(|game| {
+                let pattern = Self::visual_pattern(&m, game)?;
+                let workflow = m.visual.store.as_ref()?.automatic(&pattern)?;
+                Some((workflow.id.clone(), game.clone()))
+            })
+        };
+        if let Some((id, game)) = automatic {
+            self.visual_start(&id, Some(game), true);
+        }
+    }
+
+    /// The detected game a workflow for `pattern` captures: the selected one, or the only one.
+    fn visual_game_for(m: &Model, pattern: &str) -> std::result::Result<Game, String> {
+        let matches: Vec<&Game> = m.sessions.games.values().filter(|g| Self::visual_pattern(m, g).as_deref() == Some(pattern)).collect();
+        if let Some(current) = &m.game
+            && let Some(game) = matches.iter().find(|g| g.0.address == current.0.address) {
+                return Ok((*game).clone());
+            }
+        match matches[..] {
+            [game] => Ok(game.clone()),
+            _ => Err("Select a recognized matching game first.".into()),
+        }
+    }
+
+    /// Capture (`reference` given) or test recognition (`test` given) in the workflow's game
+    /// after hiding the popup for 3 seconds. Neither sends input.
+    fn visual_image(&mut self, token: u64, pattern: String, reference: Option<(i64, i64)>, test: Option<(Workflow, Step)>) {
+        let prepared = {
+            let mut m = self.lock();
+            if m.visual.busy {
+                Err("An image operation is already running.".to_string())
+            } else if test.as_ref().is_some_and(|(_, step)| step.image.is_empty()) {
+                Err("Choose a template image first.".to_string())
+            } else {
+                Self::visual_game_for(&m, &pattern).map(|game| {
+                    m.visual.busy = true;
+                    (game, m.profiles.clone())
+                })
+            }
+        };
+        let (game, profiles) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => return self.visual_notice(&error, true),
+        };
+        let start = if test.is_some() { "Testing matching game in 3 seconds… No input will be sent." } else { "Capturing matching game in 3 seconds…" };
+        self.visual_notice(start, false);
+        self.hide();
+        let (model, events) = (self.model.clone(), self.events.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            let check_live = || -> std::result::Result<(), String> {
+                let m = model.lock().unwrap_or_else(|p| p.into_inner());
+                let same = m.sessions.games.get(&game.0.address).is_some_and(|live| {
+                    session_key(&live.0, live.1.as_ref()) == session_key(&game.0, game.1.as_ref())
+                        && Self::visual_pattern(&m, live).as_deref() == Some(pattern.as_str())
+                });
+                if same { Ok(()) } else { Err("The recognized game session changed. No image captured.".into()) }
+            };
+            let window = check_live()
+                .and_then(|_| Self::verify_target(&profiles, Some(&game)).map_err(|e| e.to_string()))
+                .and_then(|window| check_live().map(|_| window));
+            match (reference, test) {
+                (_, Some((workflow, step))) => {
+                    let result = window.and_then(|window| {
+                        let template = {
+                            let m = model.lock().unwrap_or_else(|p| p.into_inner());
+                            let store = m.visual.store.as_ref().ok_or_else(|| "Visual workflows are unavailable.".to_string())?;
+                            store.load_image(&step.image).map_err(|e| e.to_string())?
+                        };
+                        let screen = capture_window(&window).map_err(|e| e.to_string())?;
+                        vision::find(&screen, &template, step.region, step.threshold, Some((workflow.ref_width, workflow.ref_height)))
+                            .map_err(|e| e.to_string())
+                    });
+                    let _ = events.send(Event::VisualTested(result));
+                }
+                (Some((width, height)), None) => {
+                    let result = window.and_then(|window| {
+                        let screen = capture_window(&window).map_err(|e| e.to_string())?;
+                        vision::normalize(&screen, width, height).map_err(|e| e.to_string())
+                    });
+                    let _ = events.send(Event::VisualImage { token, result });
+                }
+                (None, None) => {}
+            }
+        });
+    }
+
+    /// An image tool finished: show the editor again with its message.
+    fn image_done(&mut self, notice: (String, bool), restore: bool) {
+        {
+            let mut m = self.lock();
+            m.visual.busy = false;
+            m.visual.notice = Some(notice);
+        }
+        if restore {
+            self.show_studio();
+        }
+        self.changed();
+    }
+
+    fn visual_import(&mut self, token: u64) {
+        {
+            let mut m = self.lock();
+            if m.visual.busy || m.vpn_panel.dialog || m.visual.store.is_none() {
+                return;
+            }
+            m.visual.busy = true;
+            m.vpn_panel.dialog = true;
+        }
+        let owner = popup::handle().map(|h| h as isize).unwrap_or(0);
+        let events = self.events.clone();
+        let title = self.lock().tr("Import template image");
+        std::thread::spawn(move || {
+            let chosen = crate::tools::dialog::open_file(owner, &title, "Images (*.png;*.jpg;*.jpeg;*.bmp)\0*.png;*.jpg;*.jpeg;*.bmp\0");
+            let _ = events.send(Event::DialogClosed);
+            let result = match chosen {
+                None => Err(String::new()),
+                Some(path) => (|| {
+                    let reader = gfn_core::image::ImageReader::open(&path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+                    let (width, height) = reader.into_dimensions().map_err(|e| e.to_string())?;
+                    if u64::from(width) * u64::from(height) > vision::MAX_PIXELS {
+                        return Err("Template is too large.".to_string());
+                    }
+                    Ok(gfn_core::image::open(&path).map_err(|e| e.to_string())?.to_rgb8())
+                })(),
+            };
+            let _ = events.send(Event::VisualImported { token, result });
+        });
+    }
+
     // ----- tools -----
 
     /// Run `work` in the background with the popup kept open (VPN, hotspot, restart).
     fn launch_utility(&mut self, work: impl FnOnce() -> Result<String> + Send + 'static) {
         {
             let mut m = self.lock();
-            if m.busy {
+            if m.busy || m.visual.active {
                 return;
             }
             m.busy = true;
@@ -1824,9 +2287,17 @@ impl Controller {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        // Controllers navigate the popup only while it has focus.
+        let focused = popup::is_visible() && popup::handle().is_some_and(|h| h == gfn_windows::window::foreground());
+        let navs = self.gamepads.poll(focused);
+        if !navs.is_empty() {
+            self.lock().nav.extend(navs);
+            self.changed();
+        }
         if now.duration_since(self.last_scan) >= SCAN_EVERY {
             trace("scan");
             self.scan();
+            self.visual_reconcile();
             trace("afk hud");
             self.update_afk_hud_throttled();
             self.update_calibration_hud();
@@ -1842,7 +2313,9 @@ impl Controller {
             trace("tick done");
         }
         // No anti-AFK input while a calibration point is being chosen.
-        let input = self.lock().busy && !self.utility_running;
+        let playing = self.lock().busy && !self.utility_running;
+        let visual_running = self.visual_cancel.is_some() && !self.lock().visual.paused;
+        let input = playing || visual_running;
         self.input_active.store(input, Ordering::SeqCst);
         let busy = input || self.calibrating;
         let was_active = self.afk.active();
@@ -1928,6 +2401,81 @@ fn describe(event: &Event) -> String {
         Event::VpnMessage(message) => format!("vpn message {message}"),
         Event::VpnLatency { latency, .. } => format!("vpn latency {latency:?}"),
         Event::DialogClosed => "dialog closed".into(),
+        Event::VisualProgress { state, step, message } => format!("visual {state} {step} {message}"),
+        Event::VisualFinished => "visual finished".into(),
+        Event::VisualImage { result, .. } => format!("visual image {}", if result.is_ok() { "ok" } else { "error" }),
+        Event::VisualTested(result) => format!("visual tested {result:?}"),
+        Event::VisualImported { result, .. } => format!("visual imported {}", if result.is_ok() { "ok" } else { "error" }),
+    }
+}
+
+/// A number as Python prints a float: 105.0, 12.5.
+fn python_float(value: f64) -> String {
+    if value.fract() == 0.0 && value.abs() < 1e16 { format!("{value:.1}") } else { format!("{value}") }
+}
+
+fn capture_window(window: &Window) -> Result<RgbImage> {
+    let rgb = gfn_windows::capture::capture(window.x, window.y, window.width, window.height).map_err(Error::msg)?;
+    RgbImage::from_raw(window.width as u32, window.height as u32, rgb).ok_or_else(|| Error::msg("Screen capture failed."))
+}
+
+/// What a running workflow uses from the app: focus checks, capture, the library, playback.
+struct VisualHost {
+    model: Arc<Mutex<Model>>,
+    events: Sender<Event>,
+    profiles: Vec<Profile>,
+    game: Game,
+    cancel: Arc<Cancel>,
+    type_delay: i64,
+    step_delay: i64,
+}
+
+impl VisualHost {
+    fn lock(&self) -> MutexGuard<'_, Model> {
+        self.model.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl workflows::Host for VisualHost {
+    fn verify(&self) -> Result<Window> {
+        Controller::verify_target(&self.profiles, Some(&self.game))
+    }
+
+    fn recognize(&self, window: &Window, step: &Step, workflow: &Workflow) -> Result<Option<Detection>> {
+        let template = {
+            let m = self.lock();
+            m.visual.store.as_ref().ok_or_else(|| Error::msg("Visual workflows are unavailable."))?.load_image(&step.image)?
+        };
+        let screen = capture_window(window)?;
+        vision::find(&screen, &template, step.region, step.threshold, Some((workflow.ref_width, workflow.ref_height)))
+    }
+
+    fn library_macro(&self, id: &str, title: &str) -> Option<Macro> {
+        let m = self.lock();
+        m.library.matching(title, false).into_iter().find(|x| x.id == id && !x.hidden && x.enabled).cloned()
+    }
+
+    fn play(&self, mac: &Macro, full: bool, record: bool) -> Result<()> {
+        let with_account = !mac.source_profile.is_empty() || mac.steps.iter().any(|s| s == "id");
+        let profile = self.lock().library.resolved_profile(&CredentialStore, mac, with_account, None)?;
+        let device = WinDevice;
+        let mut runner = Runner::new(&device, || self.verify(), |_| {}, self.cancel.clone());
+        let started = Instant::now();
+        let result = runner.run(mac, &profile, &CredentialStore, self.type_delay, self.step_delay, full);
+        if record {
+            let outcome = match &result {
+                Ok(()) => Outcome::Completed,
+                Err(Error::Cancelled) => Outcome::Cancelled,
+                Err(_) => Outcome::Failed,
+            };
+            let elapsed = started.elapsed().as_secs_f64();
+            let _ = self.lock().history.record(&mac.id, &mac.name, outcome.history_status(), elapsed, runner.completed);
+        }
+        result
+    }
+
+    fn progress(&self, state: &str, step: usize, message: &str) {
+        let _ = self.events.send(Event::VisualProgress { state: state.into(), step, message: message.into() });
     }
 }
 

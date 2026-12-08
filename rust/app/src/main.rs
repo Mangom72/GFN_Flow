@@ -112,6 +112,8 @@ fn run(initial: Option<String>) {
             report: tools::vpn_servers::load_report(&tools::vpn_servers::report_path()),
             ..Default::default()
         },
+        visual: model::Visual::open(&config.join("library.json")),
+        nav: Vec::new(),
         snapshot: None,
         test_clicks: Vec::new(),
         test_wheels: Vec::new(),

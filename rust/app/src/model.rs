@@ -9,6 +9,8 @@ use gfn_core::i18n;
 use gfn_core::library::Library;
 use gfn_core::profiles::{LegacyProfiles, Profile};
 use gfn_core::settings::{Chord, Settings};
+use gfn_core::workflows::WorkflowStore;
+use gfn_windows::gamepad::Nav;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -154,6 +156,55 @@ impl Default for VpnPanel {
     }
 }
 
+/// Something an image tool produced for the workflow editor, tagged with its request.
+pub enum Delivered {
+    /// A capture of the game, scaled to the reference size, to crop.
+    Image(gfn_core::image::RgbImage),
+    /// The file name of an imported template.
+    Imported(String),
+}
+
+/// Visual workflows: the store and the running workflow, as the Python app's
+/// VisualIntegration.
+pub struct Visual {
+    /// None when workflows.json cannot be read; `error` says why and the file is left alone.
+    pub store: Option<WorkflowStore>,
+    pub error: String,
+    /// idle, running, paused, waiting, … as the runner reports it.
+    pub state: String,
+    pub step: usize,
+    pub message: String,
+    pub active: bool,
+    pub paused: bool,
+    /// A capture, test or import is running.
+    pub busy: bool,
+    pub delivered: Option<(u64, Delivered)>,
+    /// A message for the editor: (text, error).
+    pub notice: Option<(String, bool)>,
+}
+
+impl Visual {
+    pub fn open(library: &std::path::Path) -> Self {
+        let (store, error) = match WorkflowStore::open(library) {
+            Ok(store) => (Some(store), String::new()),
+            Err(error) => (None, format!("Workflow storage unavailable: {error}. Original file preserved.")),
+        };
+        let state = if error.is_empty() { "idle" } else { "failed" };
+        Visual {
+            store,
+            message: error.clone(),
+            error,
+            state: state.into(),
+            step: 0,
+            active: false,
+            paused: false,
+            busy: false,
+            delivered: None,
+            notice: None,
+        }
+    }
+}
+
 pub struct Model {
     pub settings: Settings,
     pub library: Library,
@@ -189,6 +240,9 @@ pub struct Model {
     /// A message for the editor's recording panel.
     pub record_notice: Option<String>,
     pub vpn_panel: VpnPanel,
+    pub visual: Visual,
+    /// Controller navigation for the popup, applied as key presses on the next frame.
+    pub nav: Vec<Nav>,
     /// A test snapshot of the popup to save (`gfn-flow snap:<name>`).
     pub snapshot: Option<String>,
     /// Test clicks (`gfn-flow click:<x>,<y>`), in logical points.

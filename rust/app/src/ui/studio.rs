@@ -18,6 +18,7 @@ enum Tab {
     Library,
     Trash,
     History,
+    Workflows,
 }
 
 struct Draft {
@@ -41,6 +42,7 @@ struct Draft {
 #[derive(Default)]
 pub struct State {
     tab: Tab,
+    workflows: super::workflows::State,
     search: String,
     draft: Option<Draft>,
     status: String,
@@ -83,16 +85,17 @@ impl State {
             page.cmd(Command::Show(View::Picker));
         }
         ui.horizontal(|ui| {
-            for (tab, title) in [(Tab::Library, "Library"), (Tab::Trash, "Trash"), (Tab::History, "History")] {
+            for (tab, title) in [(Tab::Library, "Library"), (Tab::Trash, "Trash"), (Tab::History, "History"), (Tab::Workflows, "Visual Workflows")] {
                 if ui.selectable_label(self.tab == tab, page.tr(title)).clicked() {
                     self.tab = tab;
                 }
             }
         });
-        if !self.status.is_empty() {
+        if !self.status.is_empty() && self.tab != Tab::Workflows {
             ui.label(RichText::new(page.tr(&self.status)).color(if self.error { DANGER } else { MUTED }).size(12.0));
         }
         match self.tab {
+            Tab::Workflows => self.workflows.ui(ui, page),
             Tab::Library => self.library(ui, page),
             Tab::Trash => self.trash(ui, page),
             Tab::History => history(ui, page),
