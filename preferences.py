@@ -4,7 +4,13 @@ import os
 from pathlib import Path
 import re
 
-DEFAULT_SHORTCUTS = dict(picker='F9', vpn='F10', hotspot='F12')
+# '' leaves an action without a shortcut. Open / stop macros always keeps one: it also starts
+# and stops recording and stops a running macro.
+DEFAULT_SHORTCUTS = dict(picker='F9', vpn='F10', afk='', hotspot='F12')
+REQUIRED_SHORTCUTS = ('picker',)
+# These are watched by a keyboard hook (only while GFN is focused) rather than registered
+# globally, so they may use F12, which Windows reserves for RegisterHotKey.
+HOOK_SHORTCUTS = ('hotspot', 'macro')
 SHORTCUT_MODIFIERS = (('Ctrl', 2), ('Alt', 1), ('Shift', 4))
 SHORTCUT_KEYS = re.compile(r'(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?F(?:[1-9]|1[0-2])\Z')
 DEFAULTS = dict(language='en', animations=True, size='standard', f9_scope='always',
@@ -33,13 +39,20 @@ def shortcut_label(chord):
 
 
 def shortcut_error(action, label):
+    if label == '' and action not in REQUIRED_SHORTCUTS:
+        return None
     if not isinstance(label, str) or not SHORTCUT_KEYS.fullmatch(label):
         return 'Choose F1–F12, with optional Ctrl, Alt or Shift.'
-    if action != 'hotspot' and label.split('+')[-1] == 'F12':
-        return 'Windows reserves F12. It can only be used for the hotspot shortcut.'
+    if action not in HOOK_SHORTCUTS and label.split('+')[-1] == 'F12':
+        return 'Windows reserves F12. It can only be used for the hotspot shortcut and macros.'
     if label == 'Alt+F4':
         return 'Alt+F4 is reserved for closing windows.'
     return None
+
+
+def shortcut_duplicates(shortcuts):
+    assigned = [label for label in shortcuts.values() if label]
+    return len(set(assigned)) != len(assigned)
 
 
 class Preferences:
@@ -52,6 +65,9 @@ class Preferences:
                 for key, value in stored.items():
                     if key == 'first_f9' and value in ('login', 'full', 'picker'):
                         value = value != 'picker'
+                    if key == 'shortcuts' and isinstance(value, dict):
+                        # Actions added later start with their default instead of resetting all keys.
+                        value = {action: value.get(action, default) for action, default in DEFAULT_SHORTCUTS.items()}
                     if self.valid(key, value):
                         self.data[key] = value
                 if 'afk_scope' not in stored and stored.get('afk_background') is False:
@@ -68,7 +84,7 @@ class Preferences:
                 or (key == 'size' and isinstance(value, str) and value in SIZES)
                 or (key == 'shortcuts' and isinstance(value, dict) and value.keys() == DEFAULT_SHORTCUTS.keys()
                     and not any(shortcut_error(action, label) for action, label in value.items())
-                    and len(set(value.values())) == len(value)))
+                    and not shortcut_duplicates(value)))
 
     def set(self, key, value):
         if not self.valid(key, value):

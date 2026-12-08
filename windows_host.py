@@ -122,6 +122,8 @@ class Hotkeys:
         self.next_id = 1
         self.revision = 0
         self.capturing = False
+        self.capture = None  # Who gets captured chords; None means the Settings page.
+        self.macro_chords = {}  # {chord: [(title pattern, macro id)]}, swapped whole by the GTK thread
         self.startup_warning = False
         self.hotspot_hook = False
         self.thread_id = None
@@ -134,8 +136,9 @@ class Hotkeys:
         from preferences import Preferences, shortcut_chord
         if not Preferences.valid('shortcuts', shortcuts):
             raise ValueError('Choose a different shortcut for each action.')
-        hotspot = shortcut_chord(shortcuts['hotspot'])
-        desired = {shortcut_chord(shortcuts[action]): action for action in ('picker', 'vpn')}
+        hotspot = shortcut_chord(shortcuts['hotspot']) if shortcuts['hotspot'] else None
+        desired = {shortcut_chord(shortcuts[action]): action for action in ('picker', 'vpn', 'afk')
+                   if shortcuts[action]}
         desired[CALIBRATION_CHORD] = 'calibrate'
         added = {}
 
@@ -148,7 +151,7 @@ class Hotkeys:
             return number if self.register(None, number, 0x4000 | modifiers, key) else None
 
         try:
-            if not partial and hotspot != getattr(self, 'hotspot_chord', None):
+            if not partial and hotspot is not None and hotspot != getattr(self, 'hotspot_chord', None):
                 if not self.hotspot_hook:
                     raise ValueError('The hotspot shortcut listener is unavailable.')
                 # The scoped listener does not hold a global registration. Probe for
@@ -192,11 +195,28 @@ class Hotkeys:
         peek(c.byref(message), None, 0, 0, 0)  # Create the message queue before signalling readiness.
         held = False
         previous_key = None
+        swallowed = None
 
         @callback_type
         def hotspot(code, msg, pointer):
-            nonlocal held, previous_key
+            nonlocal held, previous_key, swallowed
             if code >= 0:
+                try:
+                    event = KeyEvent.from_address(pointer)
+                    if not event.flags & 0x12:
+                        down = not event.flags & 0x80
+                        if swallowed == event.vk:
+                            # The game never saw this key go down, so it must not see it repeat or go up.
+                            if not down:
+                                swallowed = None
+                            return 1
+                        target = self.macro_target(event.vk) if down else None
+                        if target:
+                            swallowed = event.vk
+                            self.picker.GLib.idle_add(self.dispatch_macro, *target)
+                            return 1
+                except Exception:
+                    pass
                 chord = getattr(self, 'hotspot_chord', None)
                 if chord is None:
                     return next_hook(None, code, msg, pointer)
@@ -232,6 +252,25 @@ class Hotkeys:
             for number in self.bound:
                 self.unregister(None, number)
 
+    def macro_target(self, vk):
+        """(macro ids, window address) when vk with the held modifiers is a macro key of the
+        focused GFN game; otherwise None, and the key goes to the game untouched."""
+        entries = self.macro_chords.get((keyboard_modifiers(), vk)) if self.macro_chords else None
+        picker = self.picker
+        if not entries or self.capturing or picker.busy or picker.recorder or picker.pending_record:
+            return None
+        from windows_input import active_window
+        from detection import login
+        window = active_window()
+        if not login.is_gfn_session(window):
+            return None
+        identities = [identity for pattern, identity in entries if pattern.search(window.title)]
+        return (identities, window.address) if identities else None
+
+    def dispatch_macro(self, identities, address):
+        self.picker.run_shortcut_macro(identities, address)
+        return False
+
     def process_changes(self):
         while True:
             try:
@@ -250,7 +289,7 @@ class Hotkeys:
         if revision == self.revision:
             if self.capturing:
                 if action != 'hotspot':
-                    self.picker.settings_page.capture_chord(chord)
+                    (self.capture or self.picker.settings_page.capture_chord)(chord)
             elif not was_capturing:
                 self.actions[action]()
         return False

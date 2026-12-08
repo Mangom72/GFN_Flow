@@ -17,8 +17,9 @@ class WindowsShortcutsTests(unittest.TestCase):
 
         register = api(user, 'RegisterHotKey', w.BOOL, w.HWND, w.INT, w.UINT, w.UINT)
         unregister = api(user, 'UnregisterHotKey', w.BOOL, w.HWND, w.INT)
-        initial = dict(picker='Ctrl+Alt+Shift+F5', vpn='Ctrl+Alt+Shift+F6', hotspot='F12')
-        changed = dict(picker='Ctrl+Alt+Shift+F7', vpn='Ctrl+Alt+Shift+F8', hotspot='Ctrl+Alt+Shift+F9')
+        initial = dict(picker='Ctrl+Alt+Shift+F5', vpn='Ctrl+Alt+Shift+F6', afk='', hotspot='F12')
+        changed = dict(picker='Ctrl+Alt+Shift+F7', vpn='Ctrl+Alt+Shift+F8', afk='Ctrl+Alt+Shift+F10',
+                       hotspot='Ctrl+Alt+Shift+F9')
         modifiers, key = shortcut_chord(changed['vpn'])
         with TemporaryDirectory() as directory:
             prefs = Preferences(Path(directory) / 'settings.json')
@@ -46,6 +47,12 @@ class WindowsShortcutsTests(unittest.TestCase):
                     self.assertIn(shortcut_chord(changed['picker']), listener.registered)
                     self.assertNotIn(shortcut_chord(initial['picker']), listener.registered)
                     self.assertEqual(listener.hotspot_chord, shortcut_chord(changed['hotspot']))
+                    self.assertEqual(listener.bound[listener.registered[shortcut_chord(changed['afk'])]][1], 'afk')
+                    unset = dict(changed, afk='', hotspot='')
+                    listener.change(unset)
+                    self.assertNotIn(shortcut_chord(changed['afk']), listener.registered)
+                    self.assertIsNone(listener.hotspot_chord)
+                    self.assertEqual(len(listener.bound), 3)
                 finally:
                     listener.close()
 

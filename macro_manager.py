@@ -1,6 +1,7 @@
 """Native macro library, visual action editor, and playback history."""
 import copy
 from pathlib import Path
+import sys
 
 from detection import login
 from macro_library import TYPES, new_macro, parse_step, store_login_secret, validate
@@ -137,7 +138,8 @@ class Manager:
         try:
             return (tuple((key, entry.get_text()) for key, entry in sorted(self.fields.items())),
                     self.kind.get_active_id(), self.auto.get_active(), self.enabled.get_active(),
-                    tuple(row[0] for row in self.steps))
+                    tuple(row[0] for row in self.steps),
+                    getattr(self, 'shortcut', None) and self.shortcut.value)
         except Exception:  # A destroyed editor has nothing left to lose.
             return None
 
@@ -549,6 +551,8 @@ class Manager:
         from gi.repository import Gdk
         if self.embedded and self.picker.stack.get_visible_child_name() != 'manager':
             return False
+        if getattr(self, 'shortcut', None) is not None and self.shortcut.key(event):
+            return True
         if self.picker.restart_confirmation is not None:
             return False
         key = Gdk.keyval_name(event.keyval) or ''
@@ -841,6 +845,11 @@ class Manager:
         self.enabled = Gtk.CheckButton(label='Enabled')
         self.enabled.set_active(macro['enabled'])
         self.playback_form.pack_start(self.enabled, False, False, 0)
+        self.shortcut = None
+        if sys.platform == 'win32':
+            from ui_macro_shortcut import MacroShortcutField
+            self.shortcut = MacroShortcutField(self, macro.get('shortcut', ''))
+            self.playback_form.pack_start(self.shortcut.root, False, False, 0)
         self.field('Repeat count', macro['repeat'], 'repeat', (1, 100))
         self.field('Delay between repeats (ms)', macro['repeat_delay'], 'repeat_delay', (0, 600000))
         self.field('Delay between actions (ms)', macro['step_delay'], 'step_delay', (0, 10000))
@@ -1322,6 +1331,12 @@ class Manager:
                      steps=[row[0] for row in self.steps], source_profile='')
         if macro['kind'] == 'normal':
             macro['login_limit'] = 0
+        if self.shortcut is not None:
+            self.shortcut.cancel()
+            macro['shortcut'] = self.shortcut.value
+            conflict = self.shortcut.conflict()
+            if conflict:
+                raise ValueError(conflict)
         placeholders = {'New macro', 'New login', self.picker.tr('New macro'), self.picker.tr('New login')}
         if macro['game'] and macro['name'] in placeholders | {''}:
             macro['name'] = self.default_name(macro['kind'], macro['game'])

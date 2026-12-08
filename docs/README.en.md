@@ -138,7 +138,9 @@ GFN Flow remembers each game it detects so you can choose it for macros. In **Se
 | <kbd>Ctrl</kbd> + <kbd>N</kbd> / <kbd>S</kbd> / <kbd>F</kbd> | New macro / save / search |
 | <kbd>Esc</kbd> | Go back |
 
-On Windows, change F9, F10, and F12 in **Settings → Shortcuts** to any F1–F12 key with optional Ctrl, Alt, or Shift.
+On Windows, change F9, F10, F12 and the anti-AFK toggle in **Settings → Shortcuts** to any F1–F12 key with optional Ctrl, Alt, or Shift. Every shortcut except F9 can be cleared to leave it unassigned.
+
+Each macro can have its own key too. In Macro Studio, open a macro's settings, select **Shortcut** and press a key: it then runs that macro while its game is the focused GFN window. Keys must differ within one game but may repeat across games, and app shortcuts from Settings cannot be used.
 
 Less frequent tools sit in the **⋮ (More tools)** menu of the F9 popup toolbar. **Calibrate login** re-records the login click positions while the game is open (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> records, F9 cancels). **Force restart GeForce NOW…** closes and reopens GFN after a confirmation.
 

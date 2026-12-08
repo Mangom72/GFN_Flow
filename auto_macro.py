@@ -117,6 +117,7 @@ class Picker:
             library = MacroLibrary(Path(self.preview_directory.name) / 'library.json', self.profiles)
         self.library = library or MacroLibrary(profiles=self.profiles)
         self.preferences = Preferences(self.library.path.with_name('settings.json'))
+        self.library.reserved_shortcuts = self.app_shortcuts
         self.localizer = Localizer(self.preferences.data['language'], self.format_shortcut_hints)
         self.motion.enabled = not preview and self.preferences.data['animations']
         self.library_height = 600
@@ -227,9 +228,12 @@ class Picker:
                 self.hotkeys = Hotkeys(self, {
                     'picker': lambda: self.open(auto=True),
                     'vpn': self.vpn_action,
+                    'afk': self.afk_action,
                     'hotspot': lambda: self.hotspot_action(True),
                     'calibrate': lambda: self.windows_calibrate_point(),
                 })
+                self.library.listeners.append(self.refresh_macro_shortcuts)
+                self.refresh_macro_shortcuts()
                 GLib.timeout_add(500, self.windows_tools_tick)
                 self.tray = Gtk.StatusIcon.new_from_icon_name('input-gaming-symbolic')
                 self.tray.set_tooltip_text(f'GFN Flow · {self.shortcut_name("picker")}')
@@ -575,11 +579,49 @@ class Picker:
         bindings = (hotkeys.shortcuts if hotkeys else self.preferences.data['shortcuts']) if WINDOWS else DEFAULT_SHORTCUTS
         return bindings[action]
 
+    def app_shortcuts(self):
+        """Keys the Settings shortcuts use; macros may not take them."""
+        return {self.shortcut_name(action) for action in DEFAULT_SHORTCUTS} - {''}
+
     def format_shortcut_hints(self, text):
         if not WINDOWS or not SHORTCUT_HINT.search(text):
             return text
-        labels = {default: self.shortcut_name(action) for action, default in DEFAULT_SHORTCUTS.items()}
+        unset = '단축키 없음' if self.preferences.data['language'] == 'ko' else 'no shortcut'
+        labels = {default: self.shortcut_name(action) or unset
+                  for action, default in DEFAULT_SHORTCUTS.items() if default}
         return SHORTCUT_HINT.sub(lambda match: labels[match.group()], text)
+
+    def refresh_macro_shortcuts(self):
+        """Give the keyboard hook the current macro keys: {chord: [(title pattern, macro id)]}."""
+        hotkeys = getattr(self, 'hotkeys', None)
+        if hotkeys is None:
+            return
+        chords = {}
+        for macro in self.library.macros:
+            if macro.get('shortcut') and macro.get('enabled', True) and not macro['hidden']:
+                pattern = re.compile(macro['title_re'].replace('(?i)', ''), re.I)
+                chords.setdefault(shortcut_chord(macro['shortcut']), []).append((pattern, macro['id']))
+        hotkeys.macro_chords = chords
+
+    def run_shortcut_macro(self, identities, address):
+        """A macro key pressed in a GFN game: run that game's macro for the key."""
+        if (self.busy or self.recorder or self.pending_record or self.vpn_testing or self.visual.active
+                or self.login_choice is not None):
+            return False
+        active = login.active_window()
+        if active.address != address or not login.is_gfn_session(active):
+            return False
+        matching = self.library.matching(active.title)
+        macro = next((m for m in matching if m['id'] in identities), None)
+        if macro is None:
+            return False
+        self.scan()
+        self.game = self.sessions.select(active)
+        if self.game and self.game[0].address == address:
+            if self.window.get_visible():
+                self.hide()
+            self.run_macro(macro)
+        return False
 
     def change_shortcuts(self, shortcuts):
         hotkeys = getattr(self, 'hotkeys', None)
@@ -921,7 +963,7 @@ class Picker:
                  'Hide / Show': 'view-reveal-symbolic', 'Hide': 'view-conceal-symbolic',
                  'Delete': 'user-trash-symbolic', 'Restore': 'edit-undo-symbolic',
                  'Queue for F9': 'media-playback-start-symbolic', 'Run': 'media-playback-start-symbolic',
-                 'New action': 'edit-clear-symbolic', 'Record actions': 'media-record-symbolic',
+                 'New action': 'edit-clear-symbolic', 'Clear shortcut': 'edit-clear-symbolic', 'Record actions': 'media-record-symbolic',
                  'Recording options': 'open-menu-symbolic', 'Record a macro for this game': 'media-record-symbolic',
                  'Discard recording': 'edit-undo-symbolic',
                  'Full login': 'media-skip-forward-symbolic',
@@ -1010,7 +1052,8 @@ class Picker:
         title = ('Disconnect VPN' if vpn is True else 'Checking VPN status…' if vpn is None
                  else 'Connect VPN' if WINDOWS else 'Connect Japan VPN')
         button.get_accessible().set_name(self.tr(title))
-        button.set_tooltip_text(self.tr(title) + ' · ' + self.shortcut_name('vpn') if vpn is not None
+        key = self.shortcut_name('vpn')
+        button.set_tooltip_text(self.tr(title) + (' · ' + key if key else '') if vpn is not None
                                 else self.tr('VPN status unavailable. Waiting for a fresh status check.'))
         button.set_sensitive(vpn is not None and not self.busy and not self.vpn_testing and not self.pending_record)
         style = button.get_style_context()
@@ -1459,7 +1502,7 @@ class Picker:
         if WINDOWS:
             from windows_host import CALIBRATION_CHORD
             from windows_recording import InputDevices
-            ignored = {shortcut_chord(self.shortcut_name(action)) for action in DEFAULT_SHORTCUTS}
+            ignored = {shortcut_chord(label) for label in self.app_shortcuts()}
             options = dict(source=partial(InputDevices, ignored_chords=ignored | {CALIBRATION_CHORD}),
                            reserved_keys=frozenset())
         self.recorder = Recorder(verify, lambda window: manager.record_point(window, request),

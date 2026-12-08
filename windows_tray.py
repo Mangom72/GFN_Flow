@@ -29,11 +29,13 @@ class Item:
     default: bool = False
 
 
-def menu_items(picker, gfn_windows):
-    """What the menu shows now; None is a separator. gfn_windows: whether a GFN window exists."""
+def menu_items(picker, gfn_windows, afk=None):
+    """What the menu shows now; None is a separator. gfn_windows: whether a GFN window exists;
+    afk: whether anti-AFK runs (the popup's tool status is stale while the popup is hidden)."""
     tr = picker.tr
     shown = picker.window.get_visible() and not (picker.busy or picker.recorder)
-    afk, vpn = picker.tool_status.get('afk'), picker.tool_status.get('vpn')
+    afk = picker.tool_status.get('afk') if afk is None else afk
+    vpn = picker.tool_status.get('vpn')
     # Opening this menu takes focus, which hides the popup before the item runs; so the
     # item does what its label said when the menu opened instead of toggling again.
     if picker.busy or picker.recorder:
@@ -48,7 +50,7 @@ def menu_items(picker, gfn_windows):
         Item(tr('Macro Studio'), picker.manage),
         Item(tr('Settings'), picker.tray_settings),
         None,
-        Item(tr('Anti-AFK'), picker.afk_action, checked=afk is True,
+        Item(tr('Anti-AFK'), picker.afk_action, picker.shortcut_name('afk'), checked=afk is True,
              enabled=afk is not None and (afk is True or gfn_windows) and not picker.busy),
         Item(tr('VPN'), picker.vpn_action, picker.shortcut_name('vpn'), checked=vpn is True,
              enabled=vpn is not None and not picker.busy and not picker.vpn_testing),
@@ -130,11 +132,12 @@ def popup(picker, native=None):
     """Show the tray menu and run the chosen item once the menu has closed."""
     global _native
     from windows_input import all_windows
+    from windows_tools import afk_active
     try:
         gfn_windows = bool(all_windows(include_minimized=True))
     except OSError:
         gfn_windows = False
-    items = menu_items(picker, gfn_windows)
+    items = menu_items(picker, gfn_windows, afk_active())
     if native is None:
         _native = _native or Native()
         native = _native

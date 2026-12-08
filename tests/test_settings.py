@@ -114,6 +114,82 @@ class SettingsUiTests(unittest.TestCase):
         editor.save(DEFAULT_SHORTCUTS)
         self.assertEqual(self.picker.shortcut_name('picker'), 'F9')
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows shortcut editor')
+    def test_anti_afk_shortcut_can_be_set_and_any_but_open_cleared(self):
+        from gi.repository import Gdk
+        editor = self.picker.settings_page.shortcuts
+
+        def press(keyval, state=0):
+            event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+            event.keyval, event.state = keyval, state
+            self.assertTrue(self.picker.settings_key(self.picker.window, event))
+
+        self.assertEqual(editor.buttons['afk'].get_label(), 'Not set')
+        self.assertFalse(editor.clear_buttons['afk'].get_sensitive())
+        self.assertNotIn('picker', editor.clear_buttons)
+        editor.buttons['afk'].clicked()
+        press(Gdk.KEY_F7, Gdk.ModifierType.CONTROL_MASK)
+        self.assertEqual(self.picker.shortcut_name('afk'), 'Ctrl+F7')
+        self.assertEqual(Preferences(self.picker.preferences.path).data['shortcuts']['afk'], 'Ctrl+F7')
+        editor.clear_buttons['vpn'].clicked()
+        self.assertEqual(self.picker.shortcut_name('vpn'), '')
+        self.assertEqual(editor.buttons['vpn'].get_label(), 'Not set')
+        self.assertIn('no shortcut', self.picker.tr('Disconnect with F10 to switch profiles.'))
+        editor.buttons['afk'].clicked()
+        press(Gdk.KEY_BackSpace)
+        self.assertEqual(self.picker.shortcut_name('afk'), '')
+        editor.buttons['picker'].clicked()
+        press(Gdk.KEY_BackSpace)
+        self.assertEqual(self.picker.shortcut_name('picker'), 'F9')
+        self.assertIn('always needs', editor.notice.get_text())
+        press(Gdk.KEY_Escape)
+        self.picker.settings_page.language.set_active_id('ko')
+        self.assertEqual(editor.buttons['vpn'].get_label(), '미지정')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows shortcut editor')
+    def test_app_shortcut_cannot_take_a_macro_key(self):
+        from gi.repository import Gdk
+        taken = new_macro('normal')
+        taken.update(name='Map', game='Demo', title_re='Demo', steps=['key:M'], shortcut='F5')
+        self.library.put(taken)
+        editor = self.picker.settings_page.shortcuts
+        editor.buttons['vpn'].clicked()
+        event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+        event.keyval, event.state = Gdk.KEY_F5, 0
+        self.picker.settings_key(self.picker.window, event)
+        self.assertEqual(self.picker.shortcut_name('vpn'), 'F10')
+        self.assertIn('"Map"', editor.notice.get_text())
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows macro shortcuts')
+    def test_macro_editor_assigns_a_per_game_key(self):
+        from gi.repository import Gdk
+        other = new_macro('normal')
+        other.update(name='Jump', game='Demo', title_re='Demo', steps=['key:J'], shortcut='F6')
+        self.library.put(other)
+        self.manager.show()
+        field = self.manager.shortcut
+        self.assertEqual(field.button.get_label(), 'Not set')
+
+        def press(keyval, state=0):
+            event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+            event.keyval, event.state = keyval, state
+            return self.manager.keyboard(self.manager.window, event)
+
+        self.assertFalse(field.capturing)
+        field.button.clicked()
+        self.assertTrue(field.capturing)
+        press(Gdk.KEY_F9)
+        self.assertIn('app shortcut', field.notice.get_text())
+        press(Gdk.KEY_F6)
+        self.assertIn('"Jump"', field.notice.get_text())
+        press(Gdk.KEY_F12, Gdk.ModifierType.SHIFT_MASK)
+        self.assertFalse(field.capturing)
+        self.assertEqual(field.button.get_label(), 'Shift+F12')
+        self.assertTrue(self.manager.has_unsaved())
+        self.manager.save_draft()
+        saved = next(m for m in self.library.macros if m['name'] == 'Settings')
+        self.assertEqual(saved['shortcut'], 'Shift+F12')
+
     def test_language_changes_live_without_changing_draft_or_technical_values(self):
         field = self.manager.fields['name']
         field.set_text('Settings')

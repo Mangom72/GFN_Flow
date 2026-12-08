@@ -1,10 +1,12 @@
 """Settings stay inside the same popup and preserve the page beneath them."""
 import sys
 
-from preferences import AFK_SCOPES, DEFAULT_SHORTCUTS, F9_SCOPES, shortcut_error, shortcut_label
+from preferences import (AFK_SCOPES, DEFAULT_SHORTCUTS, F9_SCOPES, REQUIRED_SHORTCUTS, shortcut_error,
+                         shortcut_label)
 
 
-SHORTCUT_TITLES = dict(picker='Open / stop macros', vpn='VPN on / off', hotspot='Toggle hotspot')
+SHORTCUT_TITLES = dict(picker='Open / stop macros', vpn='VPN on / off', afk='Anti-AFK on / off',
+                       hotspot='Toggle hotspot')
 
 # Hover (i) explanations: how each setting works, in one or two short lines.
 INFO = {
@@ -28,7 +30,9 @@ INFO = {
                       'Unblock and restore puts it back in the list; Remove only just lets it be detected again.',
     'Shortcuts': 'Global keys that work in any app, including GFN. Open / stop macros: opens this popup or '
                  'stops a running macro. VPN on / off: connects or disconnects the VPN. '
-                 'Toggle hotspot: turns Windows Mobile Hotspot on or off.',
+                 'Anti-AFK on / off: starts or stops anti-AFK. '
+                 'Toggle hotspot: turns Windows Mobile Hotspot on or off. Clear a key to leave it unassigned; '
+                 'Open / stop macros always needs one. Macros can have their own keys in Macro Studio.',
 }
 
 
@@ -49,12 +53,20 @@ class ShortcutSettings:
             header.pack_start(info, False, False, 0)
         self.root.pack_start(header, False, False, 0)
         self.buttons = {}
+        self.clear_buttons = {}
         self.windows = sys.platform == 'win32'
         for action, title in SHORTCUT_TITLES.items():
+            if not self.windows and not DEFAULT_SHORTCUTS[action]:
+                continue
             row = Gtk.Box(spacing=12)
             row.pack_start(picker.label(title), True, True, 0)
             if self.windows:
+                if action not in REQUIRED_SHORTCUTS:
+                    clear = picker.button('Clear shortcut', lambda action=action: self.clear(action))
+                    row.pack_end(clear, False, False, 0)
+                    self.clear_buttons[action] = clear
                 button = Gtk.Button()
+                button._user_content = True  # refresh() translates "Not set" itself.
                 button.set_size_request(90, -1)
                 button.connect('clicked', lambda _, action=action: self.begin(action))
                 row.pack_end(button, False, False, 0)
@@ -63,7 +75,8 @@ class ShortcutSettings:
                 row.pack_end(picker.label(DEFAULT_SHORTCUTS[action], 'shortcut-key'), False, False, 0)
             self.root.pack_start(row, False, False, 0)
         if self.windows:
-            self.root.pack_start(picker.label('Select a shortcut, then press the new key.', 'muted'), False, False, 0)
+            self.root.pack_start(picker.label('Select a shortcut, then press the new key. Backspace clears it.',
+                                              'muted'), False, False, 0)
             self.notice = picker.label('', 'muted', localize=False)
             self.notice.set_no_show_all(True)
             self.root.pack_start(self.notice, False, False, 0)
@@ -81,8 +94,11 @@ class ShortcutSettings:
         hotkeys = getattr(self.picker, 'hotkeys', None)
         for action, button in self.buttons.items():
             current = self.picker.shortcut_name(action)
-            button.set_label(self.picker.tr('Press a key…') if action == self.target else current)
+            button.set_label(self.picker.tr('Press a key…') if action == self.target
+                             else current or self.picker.tr('Not set'))
             button.get_accessible().set_name(f'{self.picker.tr(SHORTCUT_TITLES[action])}: {button.get_label()}')
+            if action in self.clear_buttons:
+                self.clear_buttons[action].set_sensitive(bool(current))
         status = self.status or ('Saved shortcuts were unavailable at startup. Check the current shortcuts.'
                                  if hotkeys and hotkeys.startup_warning else '')
         self.notice.set_text(self.picker.tr(status))
@@ -97,7 +113,16 @@ class ShortcutSettings:
         hotkeys = getattr(self.picker, 'hotkeys', None)
         if hotkeys:
             hotkeys.capturing = True
+            hotkeys.capture = None
         self.refresh()
+
+    def clear(self, action):
+        if action in REQUIRED_SHORTCUTS:
+            return
+        self.target = action
+        shortcuts = {name: self.picker.shortcut_name(name) for name in SHORTCUT_TITLES}
+        shortcuts[action] = ''
+        self.save(shortcuts)
 
     def cancel(self):
         if not self.target:
@@ -114,6 +139,13 @@ class ShortcutSettings:
         from gi.repository import Gdk
         if event.keyval == Gdk.KEY_Escape:
             self.cancel()
+            return True
+        if event.keyval in (Gdk.KEY_BackSpace, Gdk.KEY_Delete):
+            if self.target in REQUIRED_SHORTCUTS:
+                self.status = 'Open / stop macros always needs a shortcut.'
+                self.refresh()
+            else:
+                self.clear(self.target)
             return True
         if event.keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R, Gdk.KEY_Alt_L,
                            Gdk.KEY_Alt_R, Gdk.KEY_Shift_L, Gdk.KEY_Shift_R):
@@ -141,6 +173,12 @@ class ShortcutSettings:
         shortcuts = {action: self.picker.shortcut_name(action) for action in SHORTCUT_TITLES}
         if any(candidate == label for action, label in shortcuts.items() if action != self.target):
             self.status = 'Choose a different shortcut for each action.'
+            self.refresh()
+            return
+        macro = self.picker.library.macro_using(candidate)
+        if macro:
+            self.status = self.picker.tr('Macro "{name}" already uses that key. Clear it in Macro Studio first.').format(
+                name=macro['name'])
             self.refresh()
             return
         shortcuts[self.target] = candidate

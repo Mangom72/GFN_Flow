@@ -163,6 +163,9 @@ def validate(macro):
     for field in ('source_profile', 'user', 'credential_key', 'account_key', 'description'):
         if not isinstance(macro.get(field, ''), str):
             raise ValueError(f'{field} must be text.')
+    from preferences import shortcut_error
+    if shortcut_error('macro', macro.get('shortcut', '')):
+        raise ValueError('Macro shortcuts use F1–F12, with optional Ctrl, Alt or Shift.')
     if 'password' in macro:
         raise ValueError('Passwords belong in the keyring, never in macro files.')
     accounts = macro.get('login_accounts', [])
@@ -197,7 +200,7 @@ def new_macro(kind='normal'):
     return dict(id=identity, name='New login' if kind == 'login' else 'New macro',
                 game='', title_re='', kind=kind, description='', hidden=False,
                 enabled=True, auto=False, repeat=1, repeat_delay=500, step_delay=15,
-                ref_width=1920, ref_height=1080, source_profile='', user='',
+                ref_width=1920, ref_height=1080, source_profile='', user='', shortcut='',
                 credential_key='auto-macro-' + identity, account_key='', login_limit=0,
                 steps=['id', 'tab', 'pw', 'enter'] if kind == 'login' else ['wait:500'])
 
@@ -210,6 +213,8 @@ def store_login_secret(kind, value):
 
 class MacroLibrary:
     def __init__(self, path=DEFAULT_PATH, profiles=()):
+        self.listeners = []  # Called after every save, e.g. to rebind macro shortcuts.
+        self.reserved_shortcuts = lambda: set()  # The app-wide shortcuts, set by the picker.
         self.source_profiles = list(profiles)
         self.path = Path(path)
         self.history_path = self.path.with_name('history.json')
@@ -370,6 +375,8 @@ class MacroLibrary:
             shutil.copy2(self.path, backup)
             os.chmod(backup, 0o600)
         self.atomic_write(self.path, self.data)
+        for listener in self.listeners:
+            listener()
 
     def import_legacy(self, profiles):
         known = {m['id'] for m in self.macros + self.data['trash']}
@@ -394,9 +401,35 @@ class MacroLibrary:
     def get(self, identity):
         return next((m for m in self.macros if m['id'] == identity), None)
 
+    def shortcut_conflict(self, macro):
+        """Why macro cannot use its shortcut, or None. Macros of different games may share a key;
+        nothing may take a key from the app-wide shortcuts (reserved_shortcuts)."""
+        label = macro.get('shortcut', '')
+        if not label:
+            return None
+        if label in self.reserved_shortcuts():
+            return 'That key is already an app shortcut in Settings. Choose another key.'
+        other = self.shortcut_owner(macro)
+        if other:
+            return f'"{other["name"]}" already uses {label} for this game.'
+        return None
+
+    def shortcut_owner(self, macro):
+        """Another macro of the same game that already uses macro's shortcut."""
+        label = macro.get('shortcut', '')
+        game = game_name(macro['game']) or macro['game']
+        return next((m for m in self.macros if label and m['id'] != macro['id'] and m.get('shortcut') == label
+                     and (game_name(m['game']) or m['game']) == game), None)
+
+    def macro_using(self, label):
+        return next((m for m in self.macros if label and m.get('shortcut') == label), None)
+
     def put(self, macro):
         macro = copy.deepcopy(validate(macro))
         macro['game'] = game_name(macro['game']) or macro['game']
+        conflict = self.shortcut_conflict(macro)
+        if conflict:
+            raise ValueError(conflict)
         if macro['auto']:
             # Only one auto-login choice for each named game.
             for other in self.macros:
@@ -428,12 +461,14 @@ class MacroLibrary:
         self.data['trash'].remove(macro)
         macro = copy.deepcopy(macro)
         macro['auto'] = False
+        if self.shortcut_conflict(macro):
+            macro['shortcut'] = ''  # Its key went to another macro while it was in the trash.
         self.put(macro)
 
     def duplicate(self, identity):
         macro = copy.deepcopy(self.get(identity))
         macro.pop('login_accounts', None)
-        macro.update(id=uuid.uuid4().hex, name=macro['name'] + ' copy', auto=False, hidden=False)
+        macro.update(id=uuid.uuid4().hex, name=macro['name'] + ' copy', auto=False, hidden=False, shortcut='')
         return self.put(macro)
 
     def matching(self, title, include_hidden=False):
@@ -620,6 +655,8 @@ class MacroLibrary:
         for macro in incoming:
             macro.pop('login_accounts', None)
             macro.update(id=uuid.uuid4().hex, auto=False)
+            if self.shortcut_conflict(macro):
+                macro['shortcut'] = ''
             self.macros.append(macro)
         for game in data.get('games', []):
             self.remember_game(game['name'], game['title_re'])
