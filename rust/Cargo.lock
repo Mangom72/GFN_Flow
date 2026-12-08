@@ -179,6 +179,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gfn-windows"
+version = "0.1.0"
+dependencies = [
+ "gfn-core",
+ "serde_json",
+ "windows-sys",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
