@@ -3,6 +3,7 @@
 //! The data formats match the Python app exactly (library.json, settings.json, history.json,
 //! profiles.ini), so both versions read and write the same files.
 
+pub mod calibration;
 pub mod detection;
 pub mod error;
 pub mod history;

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
+use gfn_core::calibration;
 use gfn_core::detection::{Game, Window, candidates, pattern_matches, session_key};
 use gfn_core::library::atomic_write;
 use gfn_core::profiles::{self, LegacyProfiles, Profile, detect_profile};
@@ -61,6 +62,7 @@ pub enum Command {
     CancelRecording,
     /// The editor merged and showed the last recording.
     AcknowledgeRecording,
+    Calibrate,
 }
 
 pub enum Event {
@@ -91,6 +93,9 @@ pub struct Controller {
     record_hud: Option<Hud>,
     record_stop: Option<Arc<AtomicBool>>,
     record_stopped_at: Option<Instant>,
+    calibration_hud: Option<Hud>,
+    calibration_error: String,
+    calibrating: bool,
     cancel: Option<Arc<Cancel>>,
     focus_hidden_at: Option<Instant>,
     last_scan: Instant,
@@ -143,6 +148,9 @@ impl Controller {
             record_hud: None,
             record_stop: None,
             record_stopped_at: None,
+            calibration_hud: None,
+            calibration_error: String::new(),
+            calibrating: false,
             cancel: None,
             focus_hidden_at: None,
             last_scan: Instant::now() - SCAN_EVERY,
@@ -250,6 +258,7 @@ impl Controller {
                 "picker" => self.open(true),
                 "vpn" => self.vpn_action(),
                 "afk" => self.afk_action(),
+                "calibrate" => self.calibrate_point(),
                 "hotspot"
                     if gfn_core::detection::gfn_app_class(&active_window().window_class) => {
                         self.hotspot_action();
@@ -384,6 +393,7 @@ impl Controller {
             Command::ArmRecording(request) => self.arm_recording(request),
             Command::CancelRecording => self.cancel_recording(),
             Command::AcknowledgeRecording => self.lock().record_review = false,
+            Command::Calibrate => self.calibrate_action(),
         }
     }
 
@@ -571,6 +581,13 @@ impl Controller {
                 && let Some(cancel) = &self.cancel {
                     cancel.cancel();
                 }
+            return;
+        }
+        if auto && calibration::cancel(&state_file("calibration.json")) {
+            self.calibration_error.clear();
+            self.lock().message = "Calibration cancelled.".into();
+            self.update_calibration_hud();
+            self.changed();
             return;
         }
         let was_visible = popup::is_visible();
@@ -878,6 +895,121 @@ impl Controller {
             hud.update(content);
         } else if let Some(game) = anchor {
             hud.show(content, (game.x, game.y, game.width, game.height));
+        }
+    }
+
+    // ----- login calibration -----
+
+    fn calibrate_action(&mut self) {
+        let game = {
+            let m = self.lock();
+            if m.busy {
+                return;
+            }
+            m.game.as_ref().map(|g| g.0.clone())
+        };
+        let Some(game) = game else { return };
+        self.calibration_error.clear();
+        let result = all_windows(false)
+            .into_iter()
+            .find(|w| w.address == game.address && w.title == game.title && w.is_gfn_session())
+            .ok_or_else(|| Error::msg("Focus the game you want to calibrate and try again."))
+            .and_then(|window| calibration::start(&load_legacy().profiles, &window, &state_file("calibration.json")));
+        match result {
+            Ok(()) => {
+                self.lock().message = "Calibration started".into();
+                self.hide();
+            }
+            Err(error) => {
+                self.lock().message = format!("Action stopped: {error}");
+                self.changed();
+            }
+        }
+        self.update_calibration_hud();
+    }
+
+    /// Ctrl+Alt+Space: record the pointer as the next calibration point.
+    fn calibrate_point(&mut self) {
+        let path = state_file("calibration.json");
+        if self.lock().busy || calibration::progress(&path).is_none() {
+            return;
+        }
+        let current = active_window();
+        let cursor = cursor_position().unwrap_or_default();
+        let profiles = self.lock().legacy.profiles.clone();
+        match calibration::capture(&profiles, &path, &paths::config_dir().join("profiles.ini"), &current, cursor) {
+            Err(error) => {
+                self.calibration_error = error.to_string();
+                self.lock().message = error.to_string();
+            }
+            Ok(complete) => {
+                self.calibration_error.clear();
+                if complete {
+                    self.scan();
+                    self.lock().message = "Calibration saved.".into();
+                }
+            }
+        }
+        self.update_calibration_hud();
+        self.changed();
+    }
+
+    /// Show the next point's instructions over the game being calibrated.
+    fn update_calibration_hud(&mut self) {
+        let progress = calibration::progress(&state_file("calibration.json"));
+        let was = std::mem::replace(&mut self.calibrating, progress.is_some());
+        if let Some(tray) = &self.tray {
+            if let Some((_, step, total, _)) = &progress {
+                let heading = i18n_format(&self.lock().tr("Login calibration {step}/{total}"), &[
+                    ("step", step.to_string()),
+                    ("total", total.to_string()),
+                ]);
+                tray.set_tooltip(&format!("{heading} · Ctrl+Alt+Space"));
+            } else if was {
+                tray.set_tooltip(&self.tooltip());
+            }
+        }
+        let window = active_window();
+        let Some((address, step, total, label)) = progress.filter(|p| p.0 == window.address && !popup::is_visible()) else {
+            if let Some(hud) = &self.calibration_hud {
+                hud.hide();
+            }
+            return;
+        };
+        let _ = address;
+        let content = {
+            let m = self.lock();
+            let heading = i18n_format(&m.tr("Login calibration {step}/{total}"), &[("step", step.to_string()), ("total", total.to_string())]);
+            let target = label
+                .filter(|_| m.settings.language() == "ko")
+                .map(String::from)
+                .unwrap_or_else(|| i18n_format(&m.tr("click position {step}"), &[("step", step.to_string())]));
+            let detail = if self.calibration_error.is_empty() {
+                i18n_format(&m.tr("Point at {target}, then press Ctrl+Alt+Space."), &[("target", target)])
+            } else {
+                m.tr(&self.calibration_error)
+            };
+            HudContent {
+                dot: Dot::Mouse,
+                clock: String::new(),
+                tooltip: format!("{heading}. {detail}"),
+                count: heading,
+                key: String::new(),
+                stats: vec![m.tr("F9 cancels calibration.")],
+                detail,
+                compact: false,
+                width: 270,
+            }
+        };
+        if self.calibration_hud.is_none() {
+            self.calibration_hud = Hud::new("Login calibration", false);
+        }
+        if let Some(hud) = &self.calibration_hud {
+            if hud.is_visible() {
+                hud.update(content);
+            } else {
+                hud.show(content, (window.x, window.y, window.width, window.height));
+            }
         }
     }
 
@@ -1396,6 +1528,7 @@ impl Controller {
             self.scan();
             trace("afk hud");
             self.update_afk_hud_throttled();
+            self.update_calibration_hud();
             trace("status");
             let visible = popup::is_visible();
             let every = if visible { Duration::from_secs(3) } else { Duration::from_secs(15) };
@@ -1406,7 +1539,8 @@ impl Controller {
             self.update_tray();
             trace("tick done");
         }
-        let busy = self.lock().busy && !self.utility_running;
+        // No anti-AFK input while a calibration point is being chosen.
+        let busy = (self.lock().busy && !self.utility_running) || self.calibrating;
         let was_active = self.afk.active();
         let scope = Scope::from_setting(self.lock().settings.str("afk_scope"));
         self.afk.tick(now, scope, busy);

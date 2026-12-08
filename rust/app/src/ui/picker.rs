@@ -188,7 +188,16 @@ impl State {
             if ui.add_enabled(can, egui::Button::new(text)).on_hover_text(page.tr(afk_title)).clicked() {
                 page.cmd(Command::Afk);
             }
+            let calibratable = page.m.game.as_ref().is_some_and(|g| gfn_core::profiles::detect_profile(&page.m.legacy.profiles, &g.0.title).is_some());
             ui.menu_button("⋯", |ui| {
+                if ui
+                    .add_enabled(calibratable && !busy, egui::Button::new(page.tr("Calibrate login")))
+                    .on_hover_text(page.tr("Re-record the click positions of this game's login. Needs the game open."))
+                    .clicked()
+                {
+                    page.cmd(Command::Calibrate);
+                    ui.close();
+                }
                 if ui.add_enabled(!busy, egui::Button::new(page.tr("Force restart GeForce NOW…"))).clicked() {
                     self.confirm_restart = true;
                     ui.close();

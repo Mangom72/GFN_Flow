@@ -668,5 +668,6 @@
   "Choose a game in Settings before recording.": "녹화하기 전에 설정에서 게임을 선택하십시오.",
   "Fix the game title pattern before recording.": "녹화하기 전에 게임 창 제목 패턴을 수정하십시오.",
   "Choose keyboard or mouse recording.": "키보드 또는 마우스 녹화를 선택하십시오.",
-  "Not enough space to append. Choose Replace current actions or remove some actions.": "추가할 공간이 부족합니다. 현재 동작 바꾸기를 선택하거나 일부 동작을 삭제하십시오."
+  "Not enough space to append. Choose Replace current actions or remove some actions.": "추가할 공간이 부족합니다. 현재 동작 바꾸기를 선택하거나 일부 동작을 삭제하십시오.",
+  "Calibration started": "좌표 보정을 시작했습니다"
 }

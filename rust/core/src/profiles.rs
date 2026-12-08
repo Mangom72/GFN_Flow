@@ -52,7 +52,8 @@ impl LegacyProfiles {
     }
 }
 
-fn decode(bytes: &[u8]) -> String {
+/// Decode profiles.ini bytes: UTF-16 with or without a BOM, or UTF-8 with a BOM.
+pub fn decode_text(bytes: &[u8]) -> String {
     let (little, body) = match bytes {
         [0xff, 0xfe, rest @ ..] => (true, rest),
         [0xfe, 0xff, rest @ ..] => (false, rest),
@@ -122,7 +123,7 @@ pub fn parse(text: &str) -> LegacyProfiles {
 
 pub fn load(path: &Path) -> LegacyProfiles {
     match std::fs::read(path) {
-        Ok(bytes) => parse(&decode(&bytes)),
+        Ok(bytes) => parse(&decode_text(&bytes)),
         Err(_) => LegacyProfiles::default(),
     }
 }
@@ -150,6 +151,6 @@ mod tests {
         for unit in "[a]\nTitleRe=x\n".encode_utf16() {
             bytes.extend(unit.to_le_bytes());
         }
-        assert_eq!(parse(&decode(&bytes)).profiles[0].title_re, "x");
+        assert_eq!(parse(&decode_text(&bytes)).profiles[0].title_re, "x");
     }
 }
