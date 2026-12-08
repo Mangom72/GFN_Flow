@@ -43,6 +43,42 @@ class AfkWidgetTests(unittest.TestCase):
         self.hud.set_state(self.game, 7, 30, 'paused')
         self.assertEqual(self.hud.latest.get_text(), '일시 정지 · GFN 창을 선택하세요')
 
+    def click(self):
+        from gi.repository import Gdk
+        event = Gdk.Event.new(Gdk.EventType.BUTTON_RELEASE)
+        event.button.button = 1
+        self.assertTrue(self.hud.clicked(self.hud.clickable, event.button))
+
+    def test_click_folds_to_the_icon_and_back_and_is_remembered(self):
+        self.hud.set_state(self.game, 75, 161, 'focused')
+        labels = (self.hud.clock, self.hud.count, self.hud.latest)
+        self.assertTrue(all(label.get_visible() for label in labels))
+        self.click()
+        self.assertTrue(self.hud.compact)
+        self.assertFalse(any(label.get_visible() for label in labels))
+        self.assertTrue(self.hud.indicator.get_visible())
+        self.assertTrue(self.picker.preferences.data['afk_compact'])
+        self.assertIn('Click to show details.', self.hud.window.get_tooltip_text())
+        # A fresh show (the HUD hides while the popup is open) keeps the folded size.
+        self.hud.hide()
+        self.hud.set_state(self.game, 80, 150, 'focused')
+        self.assertFalse(any(label.get_visible() for label in labels))
+        # A new widget starts folded too, then unfolds on the next click.
+        again = AfkWidget(self.picker)
+        again.set_state(self.game, 81, 149, 'focused')
+        self.assertTrue(again.compact)
+        self.click()
+        self.assertFalse(self.hud.compact)
+        self.assertTrue(all(label.get_visible() for label in labels))
+        self.assertFalse(self.picker.preferences.data['afk_compact'])
+
+    def test_only_left_click_toggles(self):
+        from gi.repository import Gdk
+        event = Gdk.Event.new(Gdk.EventType.BUTTON_RELEASE)
+        event.button.button = 3
+        self.assertFalse(self.hud.clicked(self.hud.clickable, event.button))
+        self.assertFalse(self.hud.compact)
+
 
 @unittest.skipUnless(sys.platform == 'win32', 'Win32 adapters')
 class AfkTickTests(unittest.TestCase):

@@ -27,6 +27,7 @@ window.macro-popup { background: transparent; }
 window.recording-window { background: transparent; }
 .recording-hud { background: %(surface)s; color: %(text)s; border-radius: %(popup_radius)spx;
   padding: %(space_sm)spx %(space_md)spx; border: 1px solid %(line)s; }
+.recording-hud.afk-compact { padding: %(space_sm)spx; }
 .recording-dot { color: %(danger)s; }
 .playback-dot { color: %(accent)s; }
 .playback-completed { color: %(success)s; }

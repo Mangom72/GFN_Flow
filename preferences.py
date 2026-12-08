@@ -8,8 +8,9 @@ DEFAULT_SHORTCUTS = dict(picker='F9', vpn='F10', hotspot='F12')
 SHORTCUT_MODIFIERS = (('Ctrl', 2), ('Alt', 1), ('Shift', 4))
 SHORTCUT_KEYS = re.compile(r'(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?F(?:[1-9]|1[0-2])\Z')
 DEFAULTS = dict(language='en', animations=True, size='standard', f9_scope='always',
-                first_f9=True, reopen_after_macro=True, afk_background=True, shortcuts=DEFAULT_SHORTCUTS)
-BOOLEAN_KEYS = ('animations', 'first_f9', 'reopen_after_macro', 'afk_background')
+                first_f9=True, reopen_after_macro=True, afk_background=True, afk_compact=False,
+                shortcuts=DEFAULT_SHORTCUTS)
+BOOLEAN_KEYS = ('animations', 'first_f9', 'reopen_after_macro', 'afk_background', 'afk_compact')
 SIZES = dict(compact=(360, 480, 520), standard=(430, 520, 600), large=(600, 600, 680))
 F9_SCOPES = dict(always='Always', running='When GeForce NOW is running',
                  focused='When GeForce NOW is focused', game='When a GFN game is running')
