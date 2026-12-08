@@ -286,7 +286,16 @@ impl Controller {
                 "f9" => self.open(true),
                 "show" => self.open(false),
                 other => {
-                    if let Some(name) = other.strip_prefix("snap:") {
+                    if let Some(text) = other.strip_prefix("front:").filter(|_| cfg!(debug_assertions)) {
+                        // Test aid: bring the first window whose title contains `text` to the front.
+                        if let Some(hwnd) = all_windows(false)
+                            .iter()
+                            .find(|w| if text == "game" { w.is_gfn_session() } else { w.title.contains(text) })
+                            .and_then(|w| gfn_windows::window::hwnd_of(&w.address))
+                        {
+                            eprintln!("front: {}", gfn_windows::window::bring_to_front(hwnd));
+                        }
+                    } else if let Some(name) = other.strip_prefix("snap:") {
                         self.lock().snapshot = Some(name.to_string());
                         self.changed();
                     } else if let Some((x, y)) = other.strip_prefix("click:").and_then(|p| p.split_once(','))
@@ -887,6 +896,9 @@ impl Controller {
 
     fn update_record_hud(&mut self) {
         let Some((content, anchor)) = self.record_content() else { return };
+        if cfg!(debug_assertions) {
+            eprintln!("hud record: {} | {} | anchor {}", content.count, content.detail, anchor.is_some());
+        }
         if self.record_hud.is_none() {
             self.record_hud = Hud::new("Recording progress", false);
         }
@@ -1001,6 +1013,9 @@ impl Controller {
                 width: 270,
             }
         };
+        if cfg!(debug_assertions) {
+            eprintln!("hud calibration: {} | {}", content.count, content.detail);
+        }
         if self.calibration_hud.is_none() {
             self.calibration_hud = Hud::new("Login calibration", false);
         }

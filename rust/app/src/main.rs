@@ -39,7 +39,7 @@ fn fail(text: &str) -> ! {
 fn main() {
     let action = std::env::args().nth(1).unwrap_or_else(|| "daemon".into());
     let action = action.trim_start_matches("--").to_string();
-    if action.starts_with("click:") {
+    if action.starts_with("click:") || (cfg!(debug_assertions) && action.starts_with("front:")) {
         std::process::exit(if control::send(&action).is_ok() { 0 } else { 1 });
     }
     if let Some(name) = action.strip_prefix("snap:") {
