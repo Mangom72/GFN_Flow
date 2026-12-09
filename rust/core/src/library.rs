@@ -67,6 +67,9 @@ pub struct Macro {
     pub user: String,
     #[serde(default)]
     pub shortcut: String,
+    /// Daily run time "HH:MM" of a normal macro (schedule.rs); left out of the file while unset.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub schedule: String,
     #[serde(default)]
     pub credential_key: String,
     #[serde(default)]
@@ -226,6 +229,10 @@ pub fn validate(m: &Macro) -> Result<()> {
     if !(0..=600_000).contains(&m.repeat_delay) || !(0..=10_000).contains(&m.step_delay) {
         return Err(Error::msg("Repeat delay must be 0–600000ms; step delay 0–10000ms."));
     }
+    crate::schedule::parse(&m.schedule)?;
+    if !m.schedule.is_empty() && m.kind != "normal" {
+        return Err(Error::msg("Only normal macros can run on a schedule."));
+    }
     if !(0..=50).contains(&m.jitter) {
         return Err(Error::msg("Random delay must be 0–50%."));
     }
@@ -365,6 +372,7 @@ pub fn new_macro(kind: &str) -> Result<Macro> {
         source_profile: String::new(),
         user: String::new(),
         shortcut: String::new(),
+        schedule: String::new(),
         account_key: String::new(),
         login_limit: 0,
         login_accounts: Vec::new(),

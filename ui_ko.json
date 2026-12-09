@@ -710,5 +710,12 @@
   "Clear search": "검색어 지우기",
   "Random delay · %": "랜덤 지연 · %",
   "Varies each wait and delay by up to this share, so the timing is less regular": "대기와 지연 시간을 이 비율만큼 무작위로 바꿔 입력 간격이 일정하지 않게 합니다",
-  "Random delay must be 0–50%.": "랜덤 지연은 0–50%여야 합니다."
+  "Random delay must be 0–50%.": "랜덤 지연은 0–50%여야 합니다.",
+  "Daily run time": "매일 실행 시간",
+  "Off (HH:MM)": "끔 (HH:MM)",
+  "Plays once a day at this time when its game is open in GFN and the mouse and keyboard are idle.": "GFN에서 게임이 열려 있고 마우스와 키보드를 쓰지 않을 때 매일 이 시간에 한 번 실행합니다.",
+  "Enter the daily run time as HH:MM, such as 07:30.": "매일 실행 시간은 07:30처럼 HH:MM으로 입력하십시오.",
+  "Only normal macros can run on a schedule.": "일반 매크로만 예약 실행할 수 있습니다.",
+  "Scheduled run": "예약 실행",
+  "daily {time}": "매일 {time}"
 }

@@ -384,6 +384,9 @@ impl State {
                     if !m.game.is_empty() {
                         detail = format!("{} · {detail}", m.game);
                     }
+                    if !m.schedule.is_empty() {
+                        detail = format!("{detail} · {}", gfn_core::i18n::format(&page.tr("daily {time}"), &[("time", &m.schedule)]));
+                    }
                     let color = if state.is_empty() { TEXT } else { MUTED };
                     let is_selected = self.selected.as_ref() == Some(&m.id);
                     let tip = if state.is_empty() { m.name.clone() } else { format!("{}\n{}", m.name, page.tr(state)) };

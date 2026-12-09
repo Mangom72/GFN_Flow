@@ -635,6 +635,16 @@ impl State {
             }
             check(ui, &mut draft.m.enabled, page.tr("Enabled"));
             self.shortcut(ui, page, draft);
+            if draft.m.kind == "normal" {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    field_label(ui, page.tr("Daily run time"));
+                    let entry = egui::TextEdit::singleline(&mut draft.m.schedule).hint_text(page.tr("Off (HH:MM)")).desired_width(width);
+                    ui.add(entry);
+                    let help = page.tr("Plays once a day at this time when its game is open in GFN and the mouse and keyboard are idle.");
+                    ui.add(egui::Label::new(RichText::new(help).color(MUTED).size(11.0)).wrap());
+                });
+            }
             let half = (width - 12.0) / 2.0;
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
@@ -1344,6 +1354,7 @@ fn save_draft(page: &mut Page, draft: &mut Draft) -> Result<(), String> {
     m.game = m.game.trim().to_string();
     m.title_re = m.title_re.trim().to_string();
     m.description = m.description.trim().to_string();
+    m.schedule = if m.kind == "normal" { gfn_core::schedule::normalize(&m.schedule).map_err(|e| e.to_string())? } else { String::new() };
     m.steps = draft.steps.clone();
     m.auto = m.auto && m.is_login();
     m.source_profile.clear();

@@ -14,6 +14,7 @@ pub mod pattern;
 pub mod profiles;
 pub mod recorder;
 pub mod runner;
+pub mod schedule;
 pub mod settings;
 pub mod steps;
 pub mod vision;

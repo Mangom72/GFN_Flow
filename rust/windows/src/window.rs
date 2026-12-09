@@ -6,7 +6,7 @@ use gfn_core::detection::Window;
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::ProcessStatus::K32EnumProcesses;
-use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use windows_sys::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
@@ -133,6 +133,13 @@ pub fn gfn_process_running() -> bool {
         }
         pids = vec![0; pids.len() * 2];
     }
+}
+
+/// The local date and time: (year, month, day, minutes after midnight).
+pub fn local_time() -> (u16, u16, u16, u32) {
+    let mut time = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
+    unsafe { GetLocalTime(&mut time) };
+    (time.wYear, time.wMonth, time.wDay, u32::from(time.wHour) * 60 + u32::from(time.wMinute))
 }
 
 /// Milliseconds since the last keyboard or mouse input anywhere in this session.

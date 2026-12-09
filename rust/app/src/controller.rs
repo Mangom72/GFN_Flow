@@ -19,6 +19,7 @@ use gfn_core::library::{Library, Macro, atomic_write};
 use gfn_core::profiles::{self, LegacyProfiles, Profile, detect_profile};
 use gfn_core::recorder::{self, Hint};
 use gfn_core::runner::{Cancel, Progress, Runner};
+use gfn_core::schedule;
 use gfn_core::settings::{Chord, shortcut_chord};
 use gfn_core::vision::{self, Detection};
 use gfn_core::workflows::{self, Step, Workflow, WorkflowRunner};
@@ -140,6 +141,9 @@ pub struct Controller {
     last_status: Option<Instant>,
     status_polling: bool,
     utility_running: bool,
+    /// The day each scheduled macro last played, and the minute last checked.
+    schedule_runs: schedule::Runs,
+    schedule_minute: Option<u32>,
     profiles_stamp: Option<SystemTime>,
     visual_cancel: Option<Arc<Cancel>>,
     visual_game: Option<Game>,
@@ -217,6 +221,8 @@ impl Controller {
             last_status: None,
             status_polling: false,
             utility_running: false,
+            schedule_runs: schedule::Runs::open(paths::state_dir().join("schedule.json")),
+            schedule_minute: None,
             profiles_stamp: profiles_stamp(),
             visual_cancel: None,
             visual_game: None,
@@ -1526,6 +1532,64 @@ impl Controller {
         Ok(active)
     }
 
+    /// Plays a normal macro whose daily time has come, once its game is open, the popup closed
+    /// and the mouse and keyboard idle for a few seconds; checked once a minute (schedule.rs).
+    fn run_schedules(&mut self) {
+        let (year, month, day, now) = gfn_windows::window::local_time();
+        if self.schedule_minute == Some(now) {
+            return;
+        }
+        let today = schedule::day_key(year, month, day);
+        let (due, games, ids) = {
+            let m = self.lock();
+            if m.busy || m.visual.active || m.login_choice.is_some() || popup::is_visible() {
+                return;
+            }
+            let due: Vec<Macro> = m
+                .library
+                .macros()
+                .iter()
+                .filter(|x| x.enabled && !x.hidden && x.kind == "normal")
+                .filter(|x| {
+                    schedule::parse(&x.schedule).ok().flatten().is_some_and(|at| schedule::due(at, now, self.schedule_runs.last(&x.id), today))
+                })
+                .cloned()
+                .collect();
+            let ids: Vec<String> = m.library.macros().iter().map(|x| x.id.clone()).collect();
+            (due, m.sessions.games.values().cloned().collect::<Vec<Game>>(), ids)
+        };
+        if due.is_empty() {
+            self.schedule_minute = Some(now);
+            return;
+        }
+        // Not while someone is typing or moving the mouse; checked again on the next scan.
+        if gfn_windows::window::input_idle_ms() < 5000 {
+            return;
+        }
+        self.schedule_minute = Some(now);
+        for mac in due {
+            let Some(game) = games.iter().find(|g| g.0.is_gfn_session() && pattern_matches(&mac.title_re, &g.0.title)).cloned() else {
+                continue;
+            };
+            let Some(hwnd) = gfn_windows::window::hwnd_of(&game.0.address) else { continue };
+            if gfn_windows::window::is_minimized(hwnd) {
+                gfn_windows::window::restore(hwnd);
+            }
+            if !gfn_windows::window::bring_to_front(hwnd) {
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            let existing: Vec<&str> = ids.iter().map(String::as_str).collect();
+            if let Err(error) = self.schedule_runs.mark(&mac.id, today, &existing) {
+                eprintln!("Scheduled runs not saved: {error}");
+            }
+            eprintln!("Scheduled run: {}", mac.name);
+            self.lock().game = Some(game);
+            self.run_macro(&mac.id, false, None);
+            break; // One at a time; the next due macro waits for the next minute.
+        }
+    }
+
     fn run_shortcut_macro(&mut self, ids: &[String], address: &str) {
         {
             let m = self.lock();
@@ -2348,6 +2412,7 @@ impl Controller {
             self.update_afk_hud_throttled();
             self.update_calibration_hud();
             self.watch_vpn();
+            self.run_schedules();
             trace("status");
             let visible = popup::is_visible();
             let every = if visible { Duration::from_secs(3) } else { Duration::from_secs(15) };
