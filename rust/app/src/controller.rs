@@ -1121,7 +1121,7 @@ impl Controller {
                     stats: Vec::new(),
                     detail,
                     compact: false,
-                    width: 300,
+                    width: 0,
                 }
             }
             Recording::Running { started, count, hint, .. } => {
@@ -1145,7 +1145,7 @@ impl Controller {
                     stats: Vec::new(),
                     detail,
                     compact: false,
-                    width: 260,
+                    width: 0,
                     tooltip: i18n_format(&m.tr("{elapsed} elapsed, {count} actions. Press F9 to stop recording."), &[
                         ("elapsed", elapsed),
                         ("count", count.to_string()),

@@ -2,16 +2,19 @@
 //! passive ones also let clicks through to the game underneath.
 
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect, GetMonitorInfoW, HFONT, InvalidateRect,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, PAINTSTRUCT, SelectObject, SetBkMode, SetTextColor,
-    TRANSPARENT, CreatePen, PS_SOLID, RoundRect, GetStockObject, NULL_BRUSH, NULL_PEN,
+    AddFontResourceExW, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
+    CreatePen, CreateSolidBrush, DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
+    DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FR_PRIVATE, FillRect, GetDC, GetDIBits, GetMonitorInfoW,
+    GetStockObject, GetTextExtentPoint32W, HDC, HFONT, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, Polygon, Polyline, ReleaseDC, RoundRect, SelectObject,
+    SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -38,7 +41,6 @@ const MUTED: u32 = 0xa5a5b0;
 const ACCENT: u32 = 0xb4b0ef;
 const DANGER: u32 = 0xf197a0;
 const SUCCESS: u32 = 0xa5ccb4;
-const RECORD: u32 = 0xff5c6c;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Dot {
@@ -55,7 +57,7 @@ impl Dot {
     fn color(self) -> u32 {
         match self {
             Dot::Play | Dot::Mouse => ACCENT,
-            Dot::Record => RECORD,
+            Dot::Record => DANGER,
             Dot::Done => SUCCESS,
             Dot::Stopped => MUTED,
             Dot::Failed => DANGER,
@@ -99,42 +101,174 @@ pub struct Hud {
     state: Arc<Mutex<State>>,
 }
 
+/// The face HUD text uses: Pretendard once `use_font` loaded it, as in the GTK HUDs.
+static FACE: OnceLock<&'static str> = OnceLock::new();
+
+/// Make the app font available to the HUDs (process-private, like the GTK app's bundled font).
+pub fn use_font(path: &std::path::Path) -> bool {
+    let added = unsafe { AddFontResourceExW(wide(&path.to_string_lossy()).as_ptr(), FR_PRIVATE, std::ptr::null()) } > 0;
+    if added {
+        let _ = FACE.set("Pretendard Variable");
+    }
+    added
+}
+
 fn font(height: i32, weight: i32) -> HFONT {
-    let face = wide("Segoe UI");
+    let face = wide(FACE.get().copied().unwrap_or("Segoe UI"));
     unsafe { CreateFontW(-height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()) }
 }
 
-fn draw_text(hdc: windows_sys::Win32::Graphics::Gdi::HDC, text: &str, rect: &mut RECT, flags: u32) {
+fn draw_text(hdc: HDC, text: &str, rect: &mut RECT, flags: u32) {
     let units: Vec<u16> = text.encode_utf16().collect();
     unsafe { DrawTextW(hdc, units.as_ptr(), units.len() as i32, rect, flags | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER) };
 }
 
-fn layout(content: &HudContent, scale: f32) -> (i32, i32) {
-    let px = |v: f32| (v * scale).round() as i32;
-    if content.compact {
-        return (px(34.0), px(34.0));
-    }
-    let mut height = 12.0 + 20.0 + 12.0;
-    if !content.stats.is_empty() {
-        height += 18.0;
-    }
-    if !content.detail.is_empty() {
-        height += 18.0;
-    }
-    (px(content.width.max(160) as f32), px(height))
+fn text_width(hdc: HDC, text: &str) -> i32 {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut size = SIZE { cx: 0, cy: 0 };
+    unsafe { GetTextExtentPoint32W(hdc, units.as_ptr(), units.len() as i32, &mut size) };
+    size.cx
 }
 
-fn paint(hwnd: HWND, content: &HudContent) {
-    unsafe {
-        let mut ps: PAINTSTRUCT = std::mem::zeroed();
-        let hdc = BeginPaint(hwnd, &mut ps);
-        let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+/// The fonts of one paint, in device pixels: the clock (13/600) and small text (11/400).
+struct Fonts {
+    clock: HFONT,
+    small: HFONT,
+}
+
+impl Fonts {
+    fn new(scale: f32) -> Self {
         let px = |v: f32| (v * scale).round() as i32;
-        let (width, height) = layout(content, scale);
+        Fonts { clock: font(px(13.0), 600), small: font(px(11.0), 400) }
+    }
+}
+
+impl Drop for Fonts {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.clock);
+            DeleteObject(self.small);
+        }
+    }
+}
+
+// The GTK .recording-hud box (logical px): 1 px border, 8/12 padding, a 17 px top row and
+// 14 px rows below it, 4 px apart; the icon is 12 px, the top row's parts 12 px apart.
+const BORDER: f32 = 1.0;
+const PAD_Y: f32 = 8.0;
+const PAD_X: f32 = 12.0;
+const TOP_ROW: f32 = 17.0;
+const ROW: f32 = 14.0;
+const GAP: f32 = 4.0;
+const ICON: f32 = 12.0;
+const SPACE: f32 = 12.0;
+const CLOCK_WIDTH: f32 = 40.0;
+
+/// The width the top row needs: icon, clock, count and the stop key.
+fn natural_width(hdc: HDC, content: &HudContent, fonts: &Fonts, scale: f32) -> i32 {
+    let px = |v: f32| (v * scale).round() as i32;
+    let mut width = px(2.0 * (BORDER + PAD_X) + ICON);
+    unsafe {
+        if !content.clock.is_empty() {
+            SelectObject(hdc, fonts.clock);
+            width += px(SPACE) + text_width(hdc, &content.clock).max(px(CLOCK_WIDTH));
+        }
+        SelectObject(hdc, fonts.small);
+        if !content.count.is_empty() {
+            width += px(SPACE) + text_width(hdc, &content.count).max(px(69.0));
+        }
+        if !content.key.is_empty() {
+            width += px(SPACE) + px(10.0 + 4.0) + text_width(hdc, &content.key);
+        }
+    }
+    width
+}
+
+fn layout(hdc: HDC, content: &HudContent, scale: f32) -> (i32, i32) {
+    let px = |v: f32| (v * scale).round() as i32;
+    if content.compact {
+        return (px(2.0 * (BORDER + PAD_Y) + 16.0), px(2.0 * (BORDER + PAD_Y) + 16.0));
+    }
+    let mut height = 2.0 * (BORDER + PAD_Y) + TOP_ROW;
+    if !content.stats.is_empty() {
+        height += GAP + ROW;
+    }
+    if !content.detail.is_empty() {
+        height += GAP + ROW;
+    }
+    let fonts = Fonts::new(scale);
+    let natural = natural_width(hdc, content, &fonts, scale);
+    (natural.max(px(content.width as f32)), px(height))
+}
+
+/// The status icon, in the 12 px (16 px when compact) square at `(x, y)`.
+fn draw_icon(hdc: HDC, dot: Dot, x: i32, y: i32, size: i32) {
+    let color = rgb(dot.color());
+    let at = |fx: f32, fy: f32| POINT { x: x + (fx * size as f32 / 12.0).round() as i32, y: y + (fy * size as f32 / 12.0).round() as i32 };
+    unsafe {
+        let brush = CreateSolidBrush(color);
+        let pen = CreatePen(PS_SOLID, 1, color);
+        let old_brush = SelectObject(hdc, brush);
+        let old_pen = SelectObject(hdc, pen);
+        match dot {
+            Dot::Play => {
+                let points = [at(2.5, 1.0), at(11.0, 6.0), at(2.5, 11.0)];
+                Polygon(hdc, points.as_ptr(), 3);
+            }
+            Dot::Record => {
+                Ellipse(hdc, x, y, x + size, y + size);
+            }
+            Dot::Stopped => {
+                let inset = (size as f32 * 0.17).round() as i32;
+                RoundRect(hdc, x + inset, y + inset, x + size - inset, y + size - inset, size / 6, size / 6);
+            }
+            Dot::Done => {
+                RoundRect(hdc, x, y, x + size, y + size, size / 3, size / 3);
+                let check = CreatePen(PS_SOLID, (size / 6).max(2), rgb(BACKGROUND));
+                SelectObject(hdc, check);
+                let points = [at(3.0, 6.2), at(5.2, 8.4), at(9.2, 3.8)];
+                Polyline(hdc, points.as_ptr(), 3);
+                SelectObject(hdc, pen);
+                DeleteObject(check);
+            }
+            Dot::Failed => {
+                let points = [at(6.0, 0.5), at(11.8, 11.0), at(0.2, 11.0)];
+                Polygon(hdc, points.as_ptr(), 3);
+                let mark = CreateSolidBrush(rgb(BACKGROUND));
+                let bar = RECT { left: at(5.3, 0.0).x, top: at(0.0, 4.0).y, right: at(6.8, 0.0).x, bottom: at(0.0, 7.6).y };
+                FillRect(hdc, &bar, mark);
+                let dot = RECT { left: at(5.3, 0.0).x, top: at(0.0, 8.6).y, right: at(6.8, 0.0).x, bottom: at(0.0, 10.0).y };
+                FillRect(hdc, &dot, mark);
+                DeleteObject(mark);
+            }
+            Dot::Mouse => {
+                // input-mouse: a rounded body with the button split.
+                SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                let outline = CreatePen(PS_SOLID, (size / 8).max(1), color);
+                SelectObject(hdc, outline);
+                RoundRect(hdc, at(2.5, 0.5).x, at(0.0, 0.5).y, at(9.5, 0.0).x, at(0.0, 11.5).y, size / 2, size / 2);
+                let points = [at(6.0, 0.8), at(6.0, 4.5)];
+                Polyline(hdc, points.as_ptr(), 2);
+                SelectObject(hdc, pen);
+                DeleteObject(outline);
+            }
+        }
+        SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_brush);
+        DeleteObject(pen);
+        DeleteObject(brush);
+    }
+}
+
+/// Draw the HUD into `hdc` at `scale` (device pixels per logical pixel).
+fn render(hdc: HDC, content: &HudContent, scale: f32) {
+    unsafe {
+        let px = |v: f32| (v * scale).round() as i32;
+        let (width, height) = layout(hdc, content, scale);
         let background = CreateSolidBrush(rgb(BACKGROUND));
         let full = RECT { left: 0, top: 0, right: width, bottom: height };
         FillRect(hdc, &full, background);
-        let pen = CreatePen(PS_SOLID, 1, rgb(LINE));
+        let pen = CreatePen(PS_SOLID, px(BORDER).max(1), rgb(LINE));
         let old_pen = SelectObject(hdc, pen);
         let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
         RoundRect(hdc, 0, 0, width, height, px(16.0), px(16.0));
@@ -143,82 +277,114 @@ fn paint(hwnd: HWND, content: &HudContent) {
         DeleteObject(pen);
         DeleteObject(background);
         SetBkMode(hdc, TRANSPARENT as i32);
-        // The dot.
-        let dot = CreateSolidBrush(rgb(content.dot.color()));
-        let old_brush = SelectObject(hdc, dot);
-        let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
-        let (dot_size, dot_x, dot_y) = if content.compact {
-            (px(14.0), (width - px(14.0)) / 2, (height - px(14.0)) / 2)
-        } else {
-            (px(10.0), px(12.0), px(12.0) + (px(20.0) - px(10.0)) / 2)
-        };
-        Ellipse(hdc, dot_x, dot_y, dot_x + dot_size, dot_y + dot_size);
-        SelectObject(hdc, old_pen);
-        SelectObject(hdc, old_brush);
-        DeleteObject(dot);
-        if !content.compact {
-            let bold = font(px(14.0), 600);
-            let regular = font(px(13.0), 400);
-            let small = font(px(12.0), 400);
-            let old_font = SelectObject(hdc, bold);
-            let top = px(12.0);
-            let row = px(20.0);
-            let mut x = px(30.0);
-            let right = width - px(12.0);
-            if !content.clock.is_empty() {
-                SetTextColor(hdc, rgb(TEXT));
-                let mut rect = RECT { left: x, top, right, bottom: top + row };
-                draw_text(hdc, &content.clock, &mut rect, DT_LEFT);
-                x += px(9.0 * content.clock.chars().count() as f32) + px(8.0);
-            }
-            let mut key_left = right;
-            if !content.key.is_empty() {
-                SelectObject(hdc, small);
-                SetTextColor(hdc, rgb(MUTED));
-                let label = format!("■ {}", content.key);
-                key_left = right - px(8.0 * label.chars().count() as f32);
-                let mut rect = RECT { left: key_left, top, right, bottom: top + row };
-                draw_text(hdc, &label, &mut rect, DT_RIGHT);
-            }
-            if !content.count.is_empty() {
-                SelectObject(hdc, regular);
-                SetTextColor(hdc, rgb(MUTED));
-                let mut rect = RECT { left: x, top, right: key_left - px(6.0), bottom: top + row };
-                draw_text(hdc, &content.count, &mut rect, DT_LEFT | DT_END_ELLIPSIS);
-            }
-            let mut y = top + row;
-            if !content.stats.is_empty() {
-                SelectObject(hdc, small);
-                SetTextColor(hdc, rgb(MUTED));
-                let left = px(12.0);
-                let slot = (right - left) / content.stats.len() as i32;
-                for (index, stat) in content.stats.iter().enumerate() {
-                    let start = left + slot * index as i32;
-                    let mut rect = RECT { left: start, top: y, right: start + slot, bottom: y + px(18.0) };
-                    let align = if index + 1 == content.stats.len() && index > 0 { DT_RIGHT } else { DT_LEFT };
-                    draw_text(hdc, stat, &mut rect, align);
-                }
-                y += px(18.0);
-            }
-            if !content.detail.is_empty() {
-                SelectObject(hdc, small);
-                SetTextColor(hdc, rgb(MUTED));
-                let mut rect = RECT { left: px(12.0), top: y, right, bottom: y + px(18.0) };
-                draw_text(hdc, &content.detail, &mut rect, DT_LEFT | DT_END_ELLIPSIS);
-            }
-            SelectObject(hdc, old_font);
-            DeleteObject(bold);
-            DeleteObject(regular);
-            DeleteObject(small);
+        if content.compact {
+            let size = px(16.0);
+            draw_icon(hdc, content.dot, (width - size) / 2, (height - size) / 2, size);
+            return;
         }
+        let fonts = Fonts::new(scale);
+        let old_font = SelectObject(hdc, fonts.small);
+        let left = px(BORDER + PAD_X);
+        let right = width - px(BORDER + PAD_X);
+        let top = px(BORDER + PAD_Y);
+        let row = px(TOP_ROW);
+        let icon = px(ICON);
+        draw_icon(hdc, content.dot, left, top + (row - icon) / 2, icon);
+        let mut x = left + icon;
+        if !content.clock.is_empty() {
+            SelectObject(hdc, fonts.clock);
+            SetTextColor(hdc, rgb(TEXT));
+            x += px(SPACE);
+            let mut rect = RECT { left: x, top, right, bottom: top + row };
+            draw_text(hdc, &content.clock, &mut rect, DT_LEFT);
+            x += text_width(hdc, &content.clock).max(px(CLOCK_WIDTH));
+        }
+        SelectObject(hdc, fonts.small);
+        SetTextColor(hdc, rgb(MUTED));
+        // The stop key at the right: a small square, then the key.
+        let mut end = right;
+        if !content.key.is_empty() {
+            let key_width = text_width(hdc, &content.key);
+            let mut rect = RECT { left: right - key_width, top, right, bottom: top + row };
+            draw_text(hdc, &content.key, &mut rect, DT_RIGHT);
+            let square = px(8.0);
+            let square_left = right - key_width - px(4.0) - px(9.0);
+            let square_top = top + (row - square) / 2;
+            let brush = CreateSolidBrush(rgb(MUTED));
+            let stop = RECT { left: square_left, top: square_top, right: square_left + square, bottom: square_top + square };
+            FillRect(hdc, &stop, brush);
+            DeleteObject(brush);
+            end = square_left - px(SPACE);
+        }
+        if !content.count.is_empty() {
+            x += px(SPACE);
+            // Playback right-aligns its percentage; recording counts follow the clock.
+            let align = if content.stats.is_empty() { DT_LEFT } else { DT_RIGHT };
+            let mut rect = RECT { left: x, top, right: end.max(x), bottom: top + row };
+            draw_text(hdc, &content.count, &mut rect, align | DT_END_ELLIPSIS);
+        }
+        let mut y = top + row;
+        if !content.stats.is_empty() {
+            y += px(GAP);
+            let slot = (right - left) / content.stats.len() as i32;
+            for (index, stat) in content.stats.iter().enumerate() {
+                let start = left + slot * index as i32;
+                let mut rect = RECT { left: start, top: y, right: start + slot, bottom: y + px(ROW) };
+                let align = if index + 1 == content.stats.len() && index > 0 { DT_RIGHT } else { DT_LEFT };
+                draw_text(hdc, stat, &mut rect, align);
+            }
+            y += px(ROW);
+        }
+        if !content.detail.is_empty() {
+            y += px(GAP);
+            let mut rect = RECT { left, top: y, right, bottom: y + px(ROW) };
+            draw_text(hdc, &content.detail, &mut rect, DT_LEFT | DT_END_ELLIPSIS);
+        }
+        SelectObject(hdc, old_font);
+    }
+}
+
+fn paint(hwnd: HWND, content: &HudContent) {
+    unsafe {
+        let mut ps: PAINTSTRUCT = std::mem::zeroed();
+        let hdc = BeginPaint(hwnd, &mut ps);
+        let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+        render(hdc, content, scale);
         EndPaint(hwnd, &ps);
+    }
+}
+
+/// The HUD as 32-bit BGRA pixels at `scale`, for test snapshots.
+pub fn render_pixels(content: &HudContent, scale: f32) -> (i32, i32, Vec<u8>) {
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        let memory = CreateCompatibleDC(screen);
+        let (width, height) = layout(memory, content, scale);
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let old = SelectObject(memory, bitmap);
+        render(memory, content, scale);
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -height;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        GetDIBits(memory, bitmap, 0, height as u32, pixels.as_mut_ptr() as _, &mut info, DIB_RGB_COLORS);
+        SelectObject(memory, old);
+        DeleteObject(bitmap);
+        DeleteDC(memory);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        (width, height, pixels)
     }
 }
 
 fn place(hwnd: HWND, content: &HudContent, anchor: (i32, i32, i32, i32)) {
     unsafe {
         let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-        let (width, height) = layout(content, scale);
+        let hdc = GetDC(hwnd);
+        let (width, height) = layout(hdc, content, scale);
+        ReleaseDC(hwnd, hdc);
         let (x, y, w, h) = anchor;
         let monitor = MonitorFromPoint(POINT { x: x + w / 2, y: y + h / 2 }, MONITOR_DEFAULTTONEAREST);
         let mut info: MONITORINFO = std::mem::zeroed();
@@ -408,5 +574,105 @@ mod tests {
         assert_eq!(hud.state.lock().unwrap().content, content(19 * 40 + 39));
         hud.hide();
         assert!(responsive(&hud));
+    }
+
+    fn write_png(path: &std::path::Path, width: i32, height: i32, bgra: &[u8]) {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for byte in data {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+                }
+            }
+            !crc
+        }
+        fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            let crc = crc32(&out[start..]);
+            out.extend_from_slice(&crc.to_be_bytes());
+        }
+        let mut raw = Vec::new();
+        for row in bgra.chunks(width as usize * 4) {
+            raw.push(0);
+            for pixel in row.chunks(4) {
+                raw.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+            }
+        }
+        let mut zlib = vec![0x78, 0x01];
+        let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+        for (index, block) in blocks.iter().enumerate() {
+            zlib.push(u8::from(index + 1 == blocks.len()));
+            let length = block.len() as u16;
+            zlib.extend_from_slice(&length.to_le_bytes());
+            zlib.extend_from_slice(&(!length).to_le_bytes());
+            zlib.extend_from_slice(block);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for byte in &raw {
+            a = (a + u32::from(*byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = Vec::new();
+        header.extend_from_slice(&(width as u32).to_be_bytes());
+        header.extend_from_slice(&(height as u32).to_be_bytes());
+        header.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(&mut out, b"IHDR", &header);
+        chunk(&mut out, b"IDAT", &zlib);
+        chunk(&mut out, b"IEND", &[]);
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// Renders sample HUDs to target/hud-snaps for comparing with the GTK renders:
+    /// `cargo test -p gfn-windows hud_snapshots -- --ignored`.
+    #[test]
+    #[ignore]
+    fn hud_snapshots() {
+        let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/PretendardVariable.ttf");
+        assert!(use_font(&fonts), "Pretendard at {}", fonts.display());
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/hud-snaps");
+        std::fs::create_dir_all(&dir).unwrap();
+        let playback = |dot, count: &str, key: &str, stats: [&str; 3], detail: &str| HudContent {
+            dot,
+            clock: "01:15".into(),
+            count: count.into(),
+            key: key.into(),
+            stats: stats.iter().map(|s| s.to_string()).collect(),
+            detail: detail.into(),
+            width: 260,
+            ..HudContent::default()
+        };
+        let samples = [
+            ("playback-wait", playback(Dot::Play, "15%", "F9", ["↻ 1/1", "# 3/13", "Σ 2/13"], "대기 중 · Daily quest")),
+            ("playback-completed", playback(Dot::Done, "100%", "", ["↻ 5/5", "# 12/12", "Σ 60/60"], "완료 · Daily quest")),
+            ("playback-failed", playback(Dot::Failed, "40%", "", ["↻ 1/1", "# 5/13", "Σ 4/13"], "실패 · Daily quest")),
+            ("playback-cancelled", playback(Dot::Stopped, "40%", "", ["↻ 1/1", "# 5/13", "Σ 4/13"], "취소됨 · Daily quest")),
+            (
+                "recording-active",
+                HudContent {
+                    dot: Dot::Record,
+                    clock: "01:15".into(),
+                    count: "동작 23개".into(),
+                    key: "F9".into(),
+                    detail: "왼쪽 마우스 누름".into(),
+                    width: 160,
+                    ..HudContent::default()
+                },
+            ),
+            (
+                "afk",
+                HudContent { dot: Dot::Mouse, clock: "12:04".into(), count: "자리 비움 방지 켜짐".into(), detail: "다음 입력 3분 후".into(), width: 220, ..HudContent::default() },
+            ),
+            ("afk-compact", HudContent { dot: Dot::Mouse, compact: true, ..HudContent::default() }),
+        ];
+        for (name, content) in samples {
+            let (width, height, pixels) = render_pixels(&content, 1.0);
+            write_png(&dir.join(format!("{name}.png")), width, height, &pixels);
+        }
     }
 }

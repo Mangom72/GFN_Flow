@@ -71,6 +71,10 @@ fn run(initial: Option<String>) {
     if let Err(error) = std::fs::create_dir_all(&config).and_then(|_| std::fs::create_dir_all(paths::state_dir())) {
         fail(&format!("GFN Flow cannot create its data folders: {error}"));
     }
+    // The HUDs draw with the app font, as the GTK ones did.
+    if let Some(font) = ui::asset("PretendardVariable.ttf") {
+        gfn_windows::hud::use_font(&font);
+    }
     controller::trace("load");
     let legacy = controller::load_legacy();
     let mut library = match Library::open(config.join("library.json"), legacy.profiles.clone()) {

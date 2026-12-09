@@ -55,7 +55,7 @@ pub fn font(size: f32, weight_value: u16) -> FontId {
 
 /// The first `assets/fonts/<name>` found beside the executable or above it (a dev build runs
 /// from rust/target/<profile>).
-fn asset(name: &str) -> Option<PathBuf> {
+pub fn asset(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     exe.ancestors().skip(1).take(5).map(|dir| dir.join("assets").join("fonts").join(name)).find(|path| path.is_file())
 }
