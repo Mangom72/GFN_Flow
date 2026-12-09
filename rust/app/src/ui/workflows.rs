@@ -8,7 +8,7 @@ use gfn_core::keys::key_codes;
 use gfn_core::library::new_id;
 use gfn_core::workflows::{Action, Step, Workflow, new_workflow};
 
-use super::{DANGER, MUTED, Page, help, muted, primary, section};
+use super::{DANGER, MUTED, Page, combo, field_label, help, icon, muted, primary, section};
 use crate::controller::Command;
 use crate::model::Delivered;
 
@@ -54,7 +54,7 @@ impl Default for State {
 
 fn real(ui: &mut egui::Ui, title: &str, value: &mut f64, low: f64, high: f64, step: f64) {
     ui.horizontal(|ui| {
-        ui.label(title);
+        field_label(ui, title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let decimals = if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else { 2 };
             ui.add(egui::DragValue::new(value).range(low..=high).speed(step).fixed_decimals(decimals));
@@ -64,7 +64,7 @@ fn real(ui: &mut egui::Ui, title: &str, value: &mut f64, low: f64, high: f64, st
 
 fn int(ui: &mut egui::Ui, title: &str, value: &mut i64, low: i64, high: i64) {
     ui.horizontal(|ui| {
-        ui.label(title);
+        field_label(ui, title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add(egui::DragValue::new(value).range(low..=high));
         });
@@ -72,9 +72,9 @@ fn int(ui: &mut egui::Ui, title: &str, value: &mut i64, low: i64, high: i64) {
 }
 
 fn choice(ui: &mut egui::Ui, page: &Page, id: &str, title: &str, value: &mut String, options: &[(&str, &str)]) {
-    ui.label(title);
+    field_label(ui, title);
     let current = options.iter().find(|(key, _)| key == value).map(|(_, name)| page.tr(name)).unwrap_or_default();
-    egui::ComboBox::from_id_salt(id).width(ui.available_width()).selected_text(current).show_ui(ui, |ui| {
+    combo(id, current, ui.available_width()).show_ui(ui, |ui| {
         for (key, name) in options {
             if ui.selectable_label(value == key, page.tr(name)).clicked() {
                 *value = key.to_string();
@@ -88,7 +88,7 @@ fn rectangle(ui: &mut egui::Ui, page: &Page, title: &str, values: &mut [i64; 4])
     section(ui, title);
     egui::Grid::new(title).num_columns(4).spacing([8.0, 6.0]).show(ui, |ui| {
         for (index, name) in ["X", "Y", "Width", "Height"].iter().enumerate() {
-            ui.label(page.tr(name));
+            field_label(ui, page.tr(name));
             ui.add(egui::DragValue::new(&mut values[index]).range(if index < 2 { 0 } else { 1 }..=10000));
             if index % 2 == 1 {
                 ui.end_row();
@@ -219,10 +219,7 @@ impl State {
             page.m.visual.store.as_ref().map(|s| s.workflows().iter().map(|w| (w.id.clone(), w.name.clone())).collect()).unwrap_or_default();
         let current = self.selected.as_ref().and_then(|id| workflows.iter().find(|(i, _)| i == id)).map(|(_, n)| n.clone());
         ui.add_enabled_ui(!workflows.is_empty(), |ui| {
-            egui::ComboBox::from_id_salt("workflow")
-                .width(ui.available_width())
-                .selected_text(current.unwrap_or_default())
-                .show_ui(ui, |ui| {
+            combo("workflow", current.unwrap_or_default(), ui.available_width()).show_ui(ui, |ui| {
                     for (id, name) in &workflows {
                         if ui.selectable_label(self.selected.as_ref() == Some(id), name).clicked() {
                             self.select(page, Some(id.clone()));
@@ -234,14 +231,14 @@ impl State {
             if ui.add_enabled(available, egui::Button::new(page.tr("New workflow"))).clicked() {
                 self.create(page);
             }
-            if ui.add_enabled(editable, egui::Button::new(page.tr("Duplicate"))).clicked()
+            if ui.add_enabled(editable, egui::Button::image(icon(ui.ctx(), "edit-copy"))).on_hover_text(page.tr("Duplicate")).clicked()
                 && let Some(draft) = &mut self.draft {
                     draft.id = uuid_text();
                     draft.name = format!("{} copy", draft.name);
                     draft.automatic = false;
                     self.selected = None;
                 }
-            if ui.add_enabled(editable, egui::Button::new(page.tr("Delete"))).clicked()
+            if ui.add_enabled(editable, egui::Button::image(icon(ui.ctx(), "user-trash"))).on_hover_text(page.tr("Delete")).clicked()
                 && let Some(draft) = self.draft.take() {
                     if let Some(store) = page.m.visual.store.as_mut()
                         && store.get(&draft.id).is_some()
@@ -287,7 +284,7 @@ impl State {
             if ui.add_enabled(paused, egui::Button::new(page.tr("Resume"))).clicked() {
                 page.cmd(Command::VisualResume);
             }
-            if ui.add_enabled(active, egui::Button::new(page.tr("Stop"))).clicked() {
+            if ui.add_enabled(active, egui::Button::image(icon(ui.ctx(), "media-playback-stop"))).on_hover_text(page.tr("Stop")).clicked() {
                 page.cmd(Command::VisualStop);
             }
         });
@@ -317,12 +314,12 @@ impl State {
 
     fn form(&mut self, ui: &mut egui::Ui, page: &mut Page, d: &mut Workflow) {
         section(ui, page.tr("Workflow settings"));
-        ui.label(page.tr("Name"));
+        field_label(ui, page.tr("Name"));
         ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY));
         let options = Self::options(page);
-        ui.label(page.tr("Game"));
+        field_label(ui, page.tr("Game"));
         let game = options.iter().find(|(_, p)| *p == d.game).map(|(n, _)| n.clone()).unwrap_or_default();
-        egui::ComboBox::from_id_salt("workflow-game").width(ui.available_width()).selected_text(game).show_ui(ui, |ui| {
+        combo("workflow-game", game, ui.available_width()).show_ui(ui, |ui| {
             for (name, pattern) in &options {
                 if ui.selectable_label(d.game == *pattern, name).clicked() {
                     d.game = pattern.clone();
@@ -340,7 +337,7 @@ impl State {
         let label = |i: usize, s: &Step| format!("{}. {}", i + 1, s.name);
         let selected = d.steps.get(self.step).map(|s| label(self.step, s)).unwrap_or_default();
         let mut picked = None;
-        egui::ComboBox::from_id_salt("workflow-step").width(ui.available_width()).selected_text(selected).show_ui(ui, |ui| {
+        combo("workflow-step", selected, ui.available_width()).show_ui(ui, |ui| {
             for (i, s) in d.steps.iter().enumerate() {
                 if ui.selectable_label(i == self.step, label(i, s)).clicked() {
                     picked = Some(i);
@@ -378,7 +375,7 @@ impl State {
     }
 
     fn step_form(&mut self, ui: &mut egui::Ui, page: &mut Page, step: &mut Step, reference: (i64, i64), game: &str, workflow: &Workflow) {
-        ui.label(page.tr("Step name"));
+        field_label(ui, page.tr("Step name"));
         ui.add(egui::TextEdit::singleline(&mut step.name).desired_width(f32::INFINITY));
         choice(ui, page, "condition", &page.tr("Condition"), &mut step.condition, &[("always", "Always"), ("image", "Wait for image"), ("delay", "Delay")]);
         real(ui, &page.tr("Delay · seconds"), &mut step.delay, 0.0, 600.0, 0.1);
@@ -453,7 +450,7 @@ impl State {
         });
         let label = |i: usize, a: &Action| format!("{}. {}", i + 1, kind(a));
         let selected = step.actions.get(self.action).map(|a| label(self.action, a)).unwrap_or_default();
-        egui::ComboBox::from_id_salt("workflow-action").width(ui.available_width()).selected_text(selected).show_ui(ui, |ui| {
+        combo("workflow-action", selected, ui.available_width()).show_ui(ui, |ui| {
             for (i, a) in step.actions.iter().enumerate() {
                 if ui.selectable_label(i == self.action, label(i, a)).clicked() {
                     self.action = i;
@@ -462,7 +459,7 @@ impl State {
         });
         let kinds = [("click", "Click"), ("key", "Key"), ("wait", "Wait"), ("macro", "Macro")];
         let kind_name = kinds.iter().find(|(k, _)| *k == self.add_kind).map(|(_, n)| page.tr(n)).unwrap_or_default();
-        egui::ComboBox::from_id_salt("workflow-add-kind").width(ui.available_width()).selected_text(kind_name).show_ui(ui, |ui| {
+        combo("workflow-add-kind", kind_name, ui.available_width()).show_ui(ui, |ui| {
             for (kind, name) in kinds {
                 if ui.selectable_label(self.add_kind == kind, page.tr(name)).clicked() {
                     self.add_kind = kind;
@@ -470,11 +467,11 @@ impl State {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button(page.tr("Add action")).clicked() {
+            if ui.add(egui::Button::image(icon(ui.ctx(), "list-add"))).on_hover_text(page.tr("Add action")).clicked() {
                 step.actions.push(Action::new(self.add_kind));
                 self.action = step.actions.len() - 1;
             }
-            if ui.button(page.tr("Remove action")).clicked() && self.action < step.actions.len() {
+            if ui.add(egui::Button::image(icon(ui.ctx(), "list-remove"))).on_hover_text(page.tr("Remove action")).clicked() && self.action < step.actions.len() {
                 step.actions.remove(self.action);
             }
             if ui.button(page.tr("Action up")).clicked() {
@@ -527,7 +524,7 @@ fn action_form(ui: &mut egui::Ui, page: &mut Page, action: &mut Action, game: &s
             real(ui, &page.tr("Center offset Y"), &mut offset[1], -10000.0, 10000.0, 1.0);
         }
         Action::Key { key } => {
-            ui.label(page.tr("Key (for example Enter or Escape)"));
+            field_label(ui, page.tr("Key (for example Enter or Escape)"));
             ui.add(egui::TextEdit::singleline(key).desired_width(f32::INFINITY));
             if let Err(error) = key_codes(key) {
                 ui.label(RichText::new(page.tr(&error.to_string())).color(DANGER).size(12.0));
@@ -543,9 +540,9 @@ fn action_form(ui: &mut egui::Ui, page: &mut Page, action: &mut Action, game: &s
                 .filter(|m| m.title_re == game && (m.kind == "login" || m.kind == "normal") && !m.hidden && m.enabled)
                 .map(|m| (m.id.clone(), format!("{} · {}", m.name, m.kind)))
                 .collect();
-            ui.label(page.tr("Existing macro"));
+            field_label(ui, page.tr("Existing macro"));
             let current = macros.iter().find(|(id, _)| id == macro_id).map(|(_, n)| n.clone()).unwrap_or_default();
-            egui::ComboBox::from_id_salt("workflow-macro").width(ui.available_width()).selected_text(current).show_ui(ui, |ui| {
+            combo("workflow-macro", current, ui.available_width()).show_ui(ui, |ui| {
                 for (id, name) in &macros {
                     if ui.selectable_label(macro_id == id, name).clicked() {
                         *macro_id = id.clone();
