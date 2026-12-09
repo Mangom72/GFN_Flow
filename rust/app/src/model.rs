@@ -216,6 +216,8 @@ pub struct Model {
     pub game: Option<Game>,
     pub message: String,
     pub view: View,
+    /// The page Settings was opened from, which Back returns to (settings_return).
+    pub settings_return: View,
     pub visible: bool,
     pub busy: bool,
     pub playback: Playback,
@@ -255,6 +257,8 @@ pub struct Model {
     pub test_clicks: Vec<(f32, f32)>,
     /// Test scrolls (`gfn-flow wheel:<x>,<y>,<dy>`), in logical points.
     pub test_wheels: Vec<(f32, f32, f32)>,
+    /// Debug builds: typed text ("t:…") and named keys ("k:Enter") for test drives.
+    pub test_keys: Vec<String>,
 }
 
 impl Model {

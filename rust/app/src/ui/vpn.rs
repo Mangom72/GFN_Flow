@@ -233,7 +233,7 @@ impl State {
         if running || (benchmark && in_game) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.add(super::sized_icon(ui.ctx(), "dialog-warning", 16.0).tint(MUTED));
+                ui.add(super::sized_icon(ui.ctx(), "dialog-warning", 16.0).tint(TEXT));
                 muted(ui, page.tr("May interrupt gameplay"));
             })
             .response

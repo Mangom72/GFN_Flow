@@ -39,7 +39,7 @@ fn fail(text: &str) -> ! {
 fn main() {
     let action = std::env::args().nth(1).unwrap_or_else(|| "daemon".into());
     let action = action.trim_start_matches("--").to_string();
-    if action.starts_with("click:") || action.starts_with("wheel:") || (cfg!(debug_assertions) && action.starts_with("front:")) {
+    if action.starts_with("click:") || action.starts_with("wheel:") || (cfg!(debug_assertions) && (action.starts_with("front:") || action.starts_with("text:") || action.starts_with("key:"))) {
         std::process::exit(if control::send(&action).is_ok() { 0 } else { 1 });
     }
     if let Some(name) = action.strip_prefix("snap:") {
@@ -95,6 +95,7 @@ fn run(initial: Option<String>) {
         game: None,
         message: "Open a GFN game to run its macros, or open the library to create one.".into(),
         view: View::Picker,
+        settings_return: View::Picker,
         visible: false,
         busy: false,
         playback: Playback::default(),
@@ -124,6 +125,7 @@ fn run(initial: Option<String>) {
         snapshot: None,
         test_clicks: Vec::new(),
         test_wheels: Vec::new(),
+        test_keys: Vec::new(),
     }));
     controller::trace("window");
     let (send, receive) = mpsc::channel::<Event>();

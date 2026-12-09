@@ -362,6 +362,12 @@ impl Controller {
                     } else if let Some(name) = other.strip_prefix("snap:") {
                         self.lock().snapshot = Some(name.to_string());
                         self.changed();
+                    } else if let Some(text) = other.strip_prefix("text:").filter(|_| cfg!(debug_assertions)) {
+                        self.lock().test_keys.push(format!("t:{text}"));
+                        self.changed();
+                    } else if let Some(key) = other.strip_prefix("key:").filter(|_| cfg!(debug_assertions)) {
+                        self.lock().test_keys.push(format!("k:{key}"));
+                        self.changed();
                     } else if let Some(values) = other.strip_prefix("wheel:") {
                         let numbers: Vec<f32> = values.split(',').filter_map(|v| v.parse().ok()).collect();
                         if let [x, y, dy] = numbers[..] {
@@ -710,11 +716,16 @@ impl Controller {
 
     // ----- popup -----
 
+    /// The popup size of a page: the library height for Macro Studio, and for Settings opened
+    /// from it; the picker height otherwise (SIZES).
     fn size_for(&self, view: View) -> (i32, i32) {
-        let (width, picker, library) = self.lock().settings.size();
+        let m = self.lock();
+        let (width, picker, library) = m.settings.size();
         match view {
             View::Picker => (width, picker),
-            View::Studio | View::Settings => (width.max(430), library),
+            View::Studio => (width, library),
+            View::Settings if m.settings_return == View::Studio => (width, library),
+            View::Settings => (width, picker),
         }
     }
 
@@ -752,6 +763,7 @@ impl Controller {
         self.hide();
         let mut m = self.lock();
         m.view = View::Picker;
+        m.settings_return = View::Picker;
         m.requested_view = Some(View::Picker);
         m.reset_seq += 1;
     }
@@ -771,6 +783,9 @@ impl Controller {
         }
         {
             let mut m = self.lock();
+            if view == View::Settings && m.view != View::Settings {
+                m.settings_return = m.view;
+            }
             m.view = view;
             m.requested_view = Some(view);
         }

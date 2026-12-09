@@ -12,7 +12,7 @@ use super::{
     icon_button, muted, section, switch, typed_key,
 };
 use crate::controller::Command;
-use crate::model::{CaptureOwner, View};
+use crate::model::CaptureOwner;
 
 const SHORTCUT_TITLES: [(&str, &str); 4] =
     [("picker", "Open / stop macros"), ("vpn", "VPN on / off"), ("afk", "Anti-AFK on / off"), ("hotspot", "Toggle hotspot")];
@@ -147,7 +147,7 @@ impl State {
     fn leave(&mut self, page: &mut Page) {
         self.target = None;
         page.cmd(Command::Capture(None));
-        page.cmd(Command::Show(View::Picker));
+        page.cmd(Command::Show(page.m.settings_return));
     }
 
     /// A settings row: the title (with its (i) when explained) on the left, the control on the right.

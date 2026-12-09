@@ -88,6 +88,17 @@ impl eframe::App for App {
             });
             ctx.request_repaint();
         }
+        let keys = self.model.lock().map(|mut m| std::mem::take(&mut m.test_keys)).unwrap_or_default();
+        for entry in keys {
+            if let Some(text) = entry.strip_prefix("t:") {
+                raw_input.events.push(egui::Event::Text(text.to_string()));
+            } else if let Some(key) = entry.strip_prefix("k:").and_then(egui::Key::from_name) {
+                for pressed in [true, false] {
+                    raw_input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+                }
+            }
+            ctx.request_repaint();
+        }
         // Controller navigation arrives as the keys the popup already understands.
         let navs = self.model.lock().map(|mut m| std::mem::take(&mut m.nav)).unwrap_or_default();
         if !navs.is_empty() {

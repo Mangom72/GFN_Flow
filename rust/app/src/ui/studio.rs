@@ -67,6 +67,9 @@ pub struct State {
     /// The header's back button was pressed while a page below the tabs was open.
     back: bool,
     focus_search: bool,
+    /// Whether the search entry had focus last frame, so Esc there clears the query first
+    /// (Gtk.SearchEntry stop-search); egui drops the focus on Esc before the page runs.
+    search_focused: bool,
 }
 
 impl State {
@@ -197,7 +200,9 @@ impl State {
         if new {
             self.open(page, None, "normal");
         }
-        if escape {
+        if escape && self.search_focused && !self.search.is_empty() {
+            self.search.clear();
+        } else if escape {
             if self.tab != Tab::Library {
                 self.tab = Tab::Library;
             } else if self.selected.is_some() {
@@ -206,7 +211,10 @@ impl State {
                 page.cmd(Command::Close);
             }
         }
-        let typing = ui.memory(|m| m.focused().is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some()));
+        // The focus is read first: loading a TextEdit's state inside memory() would lock the
+        // context twice and hang.
+        let focused = ui.memory(|m| m.focused());
+        let typing = focused.is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
         if delete && browsing && self.tab == Tab::Library && !typing {
             self.act(page, "delete");
         }
@@ -263,8 +271,18 @@ impl State {
                 .prefix(icon(ui.ctx(), "system-search").tint(MUTED))
                 .desired_width(ui.available_width() - filter_width - 8.0);
             let response = ui.add(search);
+            self.search_focused = response.has_focus();
             if std::mem::take(&mut self.focus_search) {
                 response.request_focus();
+            }
+            // The entry's clear icon, shown once there is a query.
+            if !self.search.is_empty() {
+                let rect = egui::Rect::from_center_size(egui::pos2(response.rect.right() - 16.0, response.rect.center().y), egui::vec2(24.0, 24.0));
+                let clear = egui::Button::image(icon(ui.ctx(), "edit-clear").tint(MUTED)).frame(false);
+                if ui.put(rect, clear).on_hover_text(page.tr("Clear search")).clicked() {
+                    self.search.clear();
+                    response.request_focus();
+                }
             }
             let button = egui::Button::image(icon(ui.ctx(), "filter").tint(MUTED));
             let (response, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
@@ -334,7 +352,7 @@ impl State {
         let selected = self.selected.as_ref().and_then(|id| source.iter().find(|m| &m.id == id)).cloned();
         // Footer: the selection's actions (.context-bar) above the counts.
         let footer = 14.0 + if selected.is_some() { 8.0 + 37.0 } else { 0.0 };
-        let list_height = (ui.available_height() - footer - 8.0).max(60.0);
+        let list_height = (ui.available_height() - footer - 14.0).max(60.0);
         let mut activate = None;
         egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
