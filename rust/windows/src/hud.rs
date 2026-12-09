@@ -91,7 +91,7 @@ struct State {
     anchor: (i32, i32, i32, i32),
     visible: bool,
     clickable: bool,
-    on_click: Option<Box<dyn Fn() + Send>>,
+    on_click: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 pub struct Hud {
@@ -124,13 +124,12 @@ fn layout(content: &HudContent, scale: f32) -> (i32, i32) {
     (px(content.width.max(160) as f32), px(height))
 }
 
-fn paint(hwnd: HWND, state: &State) {
+fn paint(hwnd: HWND, content: &HudContent) {
     unsafe {
         let mut ps: PAINTSTRUCT = std::mem::zeroed();
         let hdc = BeginPaint(hwnd, &mut ps);
         let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
         let px = |v: f32| (v * scale).round() as i32;
-        let content = &state.content;
         let (width, height) = layout(content, scale);
         let background = CreateSolidBrush(rgb(BACKGROUND));
         let full = RECT { left: 0, top: 0, right: width, bottom: height };
@@ -216,11 +215,11 @@ fn paint(hwnd: HWND, state: &State) {
     }
 }
 
-fn place(hwnd: HWND, state: &State) {
+fn place(hwnd: HWND, content: &HudContent, anchor: (i32, i32, i32, i32)) {
     unsafe {
         let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-        let (width, height) = layout(&state.content, scale);
-        let (x, y, w, h) = state.anchor;
+        let (width, height) = layout(content, scale);
+        let (x, y, w, h) = anchor;
         let monitor = MonitorFromPoint(POINT { x: x + w / 2, y: y + h / 2 }, MONITOR_DEFAULTTONEAREST);
         let mut info: MONITORINFO = std::mem::zeroed();
         info.cbSize = size_of::<MONITORINFO>() as u32;
@@ -246,15 +245,22 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         let shared = &*pointer;
+        // Never hold the state lock across a Win32 call: SetWindowPos, ShowWindow and friends
+        // send messages to this same procedure synchronously, and the lock is not reentrant, so
+        // the HUD thread would deadlock and the HUD freeze on its first frame.
         match message {
             WM_PAINT => {
-                paint(hwnd, &shared.lock().unwrap());
+                let content = shared.lock().unwrap().content.clone();
+                paint(hwnd, &content);
                 0
             }
             WM_REFRESH => {
-                let state = shared.lock().unwrap();
-                if state.visible {
-                    place(hwnd, &state);
+                let (visible, content, anchor) = {
+                    let state = shared.lock().unwrap();
+                    (state.visible, state.content.clone(), state.anchor)
+                };
+                if visible {
+                    place(hwnd, &content, anchor);
                     desktops::keep_on_current(hwnd);
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                     InvalidateRect(hwnd, std::ptr::null(), 1);
@@ -269,8 +275,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
                 1
             }
             WM_LBUTTONUP => {
-                let state = shared.lock().unwrap();
-                if let Some(callback) = &state.on_click {
+                let callback = shared.lock().unwrap().on_click.clone();
+                if let Some(callback) = callback {
                     callback();
                 }
                 0
@@ -326,8 +332,8 @@ impl Hud {
         Some(Hud { hwnd, state })
     }
 
-    pub fn on_click(&self, callback: impl Fn() + Send + 'static) {
-        self.state.lock().unwrap().on_click = Some(Box::new(callback));
+    pub fn on_click(&self, callback: impl Fn() + Send + Sync + 'static) {
+        self.state.lock().unwrap().on_click = Some(Arc::new(callback));
     }
 
     /// Show (or update) next to the game window `anchor` = (x, y, width, height).
@@ -364,5 +370,43 @@ impl Hud {
 
     pub fn is_visible(&self) -> bool {
         self.state.lock().unwrap().visible
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_NULL};
+
+    fn responsive(hud: &Hud) -> bool {
+        let mut result = 0usize;
+        unsafe { SendMessageTimeoutW(hud.hwnd as HWND, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 2000, &mut result) != 0 }
+    }
+
+    /// The HUD keeps painting new content: its thread must never block on its own state lock.
+    #[test]
+    fn hud_stays_responsive_through_updates() {
+        let hud = Hud::new("HUD test", true).expect("HUD window");
+        let content = |n: usize| HudContent {
+            clock: format!("00:{n:02}"),
+            count: format!("{n}%"),
+            stats: vec![format!("# {n}/40")],
+            detail: if n % 2 == 0 { "Waiting".into() } else { "Mouse click".into() },
+            width: 260,
+            ..HudContent::default()
+        };
+        hud.show(content(0), (0, 0, 800, 600));
+        // Playback progress arrives in bursts: refreshes queue up while the previous one runs
+        // (with its virtual-desktop COM call, whose modal loop dispatches pending messages).
+        for round in 0..20 {
+            for n in 1..40 {
+                hud.update(content(round * 40 + n));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            assert!(responsive(&hud), "HUD thread stopped responding in round {round}");
+        }
+        assert_eq!(hud.state.lock().unwrap().content, content(19 * 40 + 39));
+        hud.hide();
+        assert!(responsive(&hud));
     }
 }
