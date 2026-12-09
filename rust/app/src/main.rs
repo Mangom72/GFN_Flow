@@ -128,6 +128,7 @@ fn run(initial: Option<String>) {
         test_clicks: Vec::new(),
         test_wheels: Vec::new(),
         test_keys: Vec::new(),
+        chosen_file: None,
     }));
     controller::trace("window");
     let (send, receive) = mpsc::channel::<Event>();

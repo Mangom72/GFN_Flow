@@ -259,6 +259,8 @@ pub struct Model {
     pub test_wheels: Vec<(f32, f32, f32)>,
     /// Debug builds: typed text ("t:…") and named keys ("k:Enter") for test drives.
     pub test_keys: Vec<String>,
+    /// A file picked in the import / export dialog: (exporting, path), taken by Macro Studio.
+    pub chosen_file: Option<(bool, String)>,
 }
 
 impl Model {

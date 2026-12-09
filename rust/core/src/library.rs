@@ -1013,14 +1013,18 @@ impl Library {
         result
     }
 
-    pub fn export_file(&self, path: &Path) -> Result<()> {
+    /// Export the library, or with `only` the one macro of that id, to share it.
+    pub fn export_file(&self, path: &Path, only: Option<&str>) -> Result<()> {
         let same = |a: &Path, b: &Path| {
             std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(x, y)| x == y) || a == b
         };
         if same(path, &self.path) || same(path, &self.path.with_file_name("history.json")) {
             return Err(Error::msg("Choose a separate export file; do not overwrite the active library."));
         }
-        let mut macros = self.data.macros.clone();
+        let mut macros: Vec<Macro> = self.data.macros.iter().filter(|m| only.is_none_or(|id| m.id == id)).cloned().collect();
+        if macros.is_empty() {
+            return Err(Error::msg("There are no macros to export."));
+        }
         for m in &mut macros {
             if !m.source_profile.is_empty() {
                 if let Some(source) = self.source_profiles.iter().find(|p| p.name == m.source_profile) {
@@ -1041,15 +1045,24 @@ impl Library {
             m.account_key.clear();
             m.login_accounts.clear();
         }
-        let data = LibraryData { macros, games: Some(self.games().to_vec()), ..Default::default() };
+        let games = self.games().iter().filter(|g| only.is_none() || macros.iter().any(|m| m.game == g.name)).cloned().collect();
+        let data = LibraryData { macros, games: Some(games), ..Default::default() };
         atomic_write(path, &serde_json::to_value(&data)?)
     }
 
-    pub fn import_file(&mut self, path: &Path) -> Result<usize> {
+    /// Import macros from an export; returns (imported, skipped). A macro already in the library
+    /// (same name, game, type and actions) is skipped, so importing a file twice adds nothing.
+    pub fn import_file(&mut self, path: &Path) -> Result<(usize, usize)> {
         let text = std::fs::read_to_string(path)?;
         let data = read_library(&serde_json::from_str(text.trim_start_matches('\u{feff}'))?)?;
-        let count = data.macros.len();
+        let (mut count, mut skipped) = (0, 0);
+        let same = |a: &Macro, b: &Macro| a.name == b.name && a.game == b.game && a.title_re == b.title_re && a.kind == b.kind && a.steps == b.steps;
         for mut m in data.macros {
+            if self.data.macros.iter().any(|x| same(x, &m)) {
+                skipped += 1;
+                continue;
+            }
+            count += 1;
             m.login_accounts.clear();
             m.id = new_id();
             m.auto = false;
@@ -1063,7 +1076,7 @@ impl Library {
         }
         self.update_game_names(&[]);
         self.save()?;
-        Ok(count)
+        Ok((count, skipped))
     }
 }
 
@@ -1248,13 +1261,31 @@ mod tests {
         m.auto = true;
         let m = library.put(m).unwrap();
         let export = dir.path().join("export.json");
-        library.export_file(&export).unwrap();
-        assert!(library.export_file(&library.path.clone()).is_err());
-        let count = library.import_file(&export).unwrap();
-        assert_eq!(count, 1);
-        let imported = library.macros().iter().find(|x| x.id != m.id).unwrap();
+        library.export_file(&export, None).unwrap();
+        assert!(library.export_file(&library.path.clone(), None).is_err());
+        assert_eq!(library.import_file(&export).unwrap(), (0, 1), "already in the library");
+        let (_other, mut fresh) = super::tests::library();
+        assert_eq!(fresh.import_file(&export).unwrap(), (1, 0));
+        let imported = &fresh.macros()[0];
+        assert_ne!(imported.id, m.id);
         assert_eq!(imported.user, "");
         assert!(!imported.auto);
+    }
+
+    #[test]
+    fn exports_one_macro_with_its_game() {
+        let (dir, mut library) = library();
+        let a = library.put(sample("A", "Game A", "(?i)a")).unwrap();
+        library.put(sample("B", "Game B", "(?i)b")).unwrap();
+        library.remember_game("Game A", "(?i)a");
+        library.remember_game("Game B", "(?i)b");
+        let export = dir.path().join("one.json");
+        library.export_file(&export, Some(&a.id)).unwrap();
+        let data: Value = serde_json::from_str(&std::fs::read_to_string(&export).unwrap()).unwrap();
+        assert_eq!(data["macros"].as_array().unwrap().len(), 1);
+        assert_eq!(data["macros"][0]["name"], "A");
+        assert!(data["games"].as_array().unwrap().iter().all(|g| g["name"] == "Game A"));
+        assert!(library.export_file(&export, Some("missing")).is_err());
     }
 
     #[test]

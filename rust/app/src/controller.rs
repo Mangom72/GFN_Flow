@@ -86,6 +86,8 @@ pub enum Command {
     /// Look for `step`'s template in the workflow's game, without sending input.
     VisualTest { workflow: Box<Workflow>, step: Box<Step> },
     VisualImport(u64),
+    /// Pick a macro export file: (exporting, the current path).
+    ChooseFile(bool, String),
 }
 
 pub enum Event {
@@ -109,6 +111,7 @@ pub enum Event {
     VisualImage { token: u64, result: std::result::Result<RgbImage, String> },
     VisualTested(std::result::Result<Option<Detection>, String>),
     VisualImported { token: u64, result: std::result::Result<RgbImage, String> },
+    FileChosen { exporting: bool, path: String },
 }
 
 /// Something that wakes the UI to draw the model again.
@@ -473,6 +476,10 @@ impl Controller {
                 };
                 self.image_done(notice, true);
             }
+            Event::FileChosen { exporting, path } => {
+                self.lock().chosen_file = Some((exporting, path));
+                self.changed();
+            }
             Event::VisualImported { token, result } => {
                 let notice = {
                     let mut m = self.lock();
@@ -622,6 +629,7 @@ impl Controller {
                 self.visual_image(0, pattern, None, Some((*workflow, *step)));
             }
             Command::VisualImport(token) => self.visual_import(token),
+            Command::ChooseFile(exporting, initial) => self.choose_file(exporting, initial),
             Command::VpnLatency => {
                 let generation = {
                     let mut m = self.lock();
@@ -2067,6 +2075,32 @@ impl Controller {
         self.changed();
     }
 
+    /// The Windows open or save dialog for a macro export, kept above the popup.
+    fn choose_file(&mut self, exporting: bool, initial: String) {
+        let title = {
+            let mut m = self.lock();
+            if m.vpn_panel.dialog {
+                return;
+            }
+            m.vpn_panel.dialog = true;
+            m.tr(if exporting { "Export library" } else { "Import library" })
+        };
+        let owner = popup::handle().map(|h| h as isize).unwrap_or(0);
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let filter = "JSON (*.json)\0*.json\0";
+            let chosen = if exporting {
+                crate::tools::dialog::save_file(owner, &title, filter, &initial, "json")
+            } else {
+                crate::tools::dialog::open_file(owner, &title, filter)
+            };
+            let _ = events.send(Event::DialogClosed);
+            if let Some(path) = chosen {
+                let _ = events.send(Event::FileChosen { exporting, path });
+            }
+        });
+    }
+
     fn visual_import(&mut self, token: u64) {
         {
             let mut m = self.lock();
@@ -2516,6 +2550,7 @@ fn describe(event: &Event) -> String {
         Event::VisualFinished => "visual finished".into(),
         Event::VisualImage { result, .. } => format!("visual image {}", if result.is_ok() { "ok" } else { "error" }),
         Event::VisualTested(result) => format!("visual tested {result:?}"),
+        Event::FileChosen { exporting, .. } => format!("file chosen (export {exporting})"),
         Event::VisualImported { result, .. } => format!("visual imported {}", if result.is_ok() { "ok" } else { "error" }),
     }
 }

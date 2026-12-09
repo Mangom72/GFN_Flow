@@ -48,6 +48,8 @@ struct Files {
     exporting: bool,
     path: String,
     overwrite: bool,
+    /// Export only the selected macro, to share it.
+    only_selected: bool,
 }
 
 
@@ -323,7 +325,7 @@ impl State {
                     ui.set_min_width(170.0);
                     for (title, exporting) in [("Import macros…", false), ("Export macros…", true)] {
                         if ui.button(page.tr(title)).clicked() {
-                            self.files = Some(Files { exporting, path: default_export_path(), overwrite: false });
+                            self.files = Some(Files { exporting, path: default_export_path(), overwrite: false, only_selected: false });
                             ui.close();
                         }
                     }
@@ -517,13 +519,38 @@ impl State {
     fn files(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         let Some(files) = self.files.as_mut() else { return };
         let exporting = files.exporting;
+        // A file picked with Browse; the save dialog has already asked about replacing it.
+        if let Some((chosen_export, path)) = page.m.chosen_file.take()
+            && chosen_export == exporting
+        {
+            files.path = path.replace('\\', "/");
+            files.overwrite |= exporting;
+        }
+        let selected = self.selected.as_ref().and_then(|id| page.m.library.get(id)).map(|m| (m.id.clone(), m.name.clone()));
         ui.label(RichText::new(page.tr(if exporting { "Export library" } else { "Import library" })).font(font(14.0, 600)).color(TEXT));
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.label(RichText::new(page.tr("File path")).color(MUTED).size(11.0));
-        let entry = ui.add(egui::TextEdit::singleline(&mut files.path).desired_width(f32::INFINITY));
+        let browse_width = 30.0;
+        let entry = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let entry = ui.add(egui::TextEdit::singleline(&mut files.path).desired_width(ui.available_width() - browse_width - 4.0));
+                if icon_button_class(ui, "system-search", &page.tr("Browse…"), true, None).clicked() {
+                    page.cmd(Command::ChooseFile(exporting, files.path.clone()));
+                }
+                entry
+            })
+            .inner;
         let mut run = entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if exporting {
             ui.checkbox(&mut files.overwrite, page.tr("Overwrite an existing export file"));
+            match &selected {
+                Some((_, name)) => {
+                    let text = gfn_core::i18n::format(&page.tr("Only the selected macro ({name})"), &[("name", name)]);
+                    ui.checkbox(&mut files.only_selected, text);
+                }
+                None => files.only_selected = false,
+            }
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -542,6 +569,7 @@ impl State {
             None => std::path::PathBuf::from(&raw),
         };
         let overwrite = files.overwrite;
+        let only = if files.only_selected { selected.map(|(id, _)| id) } else { None };
         if !path.is_absolute() {
             return self.say("Enter an absolute file path or a path beginning with ~/.", true);
         }
@@ -549,15 +577,24 @@ impl State {
             if path.exists() && !overwrite {
                 return self.say("File exists. Choose another path or enable overwrite.", true);
             }
-            match page.m.library.export_file(&path) {
+            match page.m.library.export_file(&path, only.as_deref()) {
                 Ok(()) => self.say("Exported actions without account names. Passwords remain in the keyring.", false),
                 Err(error) => self.say(error.to_string(), true),
             }
         } else {
             match page.m.library.import_file(&path) {
-                Ok(count) => {
-                    self.say(format!("Imported {count} macros with auto login turned off."), false);
-                    page.cmd(Command::LibraryChanged);
+                Ok((count, skipped)) => {
+                    let mut message = gfn_core::i18n::format(&page.tr("Imported {count} macros with auto login turned off."), &[("count", &count.to_string())]);
+                    if count == 0 && skipped > 0 {
+                        message = gfn_core::i18n::format(&page.tr("Nothing imported: all {count} are already in the library."), &[("count", &skipped.to_string())]);
+                    } else if skipped > 0 {
+                        message += " ";
+                        message += &gfn_core::i18n::format(&page.tr("Skipped {count} already in the library."), &[("count", &skipped.to_string())]);
+                    }
+                    self.say(message, false);
+                    if count > 0 {
+                        page.cmd(Command::LibraryChanged);
+                    }
                 }
                 Err(error) => self.say(error.to_string(), true),
             }
