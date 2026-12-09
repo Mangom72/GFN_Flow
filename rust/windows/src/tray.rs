@@ -1,6 +1,7 @@
 //! Notification-area icon with a native popup menu. The menu closes on any outside click or
 //! Esc and opens at the pointer on its monitor, like every other tray menu.
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -8,12 +9,14 @@ use std::time::Duration;
 use gfn_core::{Error, Result};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, GetCursorPos,
-    GetMessageW, GetSystemMetrics, HICON, IDI_APPLICATION, LoadIconW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW,
+    GetCursorPos, GetMessageW, GetSystemMetrics, HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW,
+    LoadImageW, SM_CXSMICON, SM_CYSMICON, WM_SETTINGCHANGE, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
     MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_MENUDROPALIGNMENT, SetForegroundWindow,
     SetMenuDefaultItem, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON,
     TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
@@ -60,12 +63,10 @@ struct TrayState {
     menu: Arc<Mutex<Vec<MenuItem>>>,
     tooltip: Arc<Mutex<String>>,
     taskbar_created: u32,
-    icon: HICON,
+    /// The icon shown now (an HICON) and whether it is the light-taskbar one.
+    icon: AtomicUsize,
+    light: AtomicBool,
 }
-
-// SAFETY: the icon handle is only used from the tray thread after creation.
-unsafe impl Send for TrayState {}
-unsafe impl Sync for TrayState {}
 
 static STATE: OnceLock<TrayState> = OnceLock::new();
 
@@ -73,6 +74,57 @@ pub struct Tray {
     hwnd: usize,
     pub menu: Arc<Mutex<Vec<MenuItem>>>,
     tooltip: Arc<Mutex<String>>,
+}
+
+/// Whether the taskbar uses the light theme (Settings > Personalization > Colours > Windows mode).
+fn light_taskbar() -> bool {
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let name = wide("SystemUsesLightTheme");
+    let mut value: u32 = 0;
+    let mut size = size_of::<u32>() as u32;
+    let found = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(),
+                     (&mut value as *mut u32).cast(), &mut size)
+    } == 0;
+    found && value != 0
+}
+
+/// The tray mark for this taskbar theme at the small-icon size. Resources 2 and 3 are the tray
+/// icons embedded by the app's build script (for dark and light taskbars); 1 is the app icon.
+fn load_icon(light: bool) -> HICON {
+    unsafe {
+        let instance = GetModuleHandleW(std::ptr::null());
+        let id: usize = if light { 3 } else { 2 };
+        let icon = LoadImageW(instance, id as _, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                              LR_DEFAULTCOLOR);
+        if !icon.is_null() {
+            return icon as HICON;
+        }
+        let icon = LoadIconW(instance, 1 as _);
+        if !icon.is_null() { icon } else { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) }
+    }
+}
+
+impl TrayState {
+    fn icon(&self) -> HICON {
+        self.icon.load(Ordering::SeqCst) as HICON
+    }
+
+    /// Swap to the icon for the current taskbar theme, if it changed.
+    fn follow_theme(&self, hwnd: HWND) {
+        let light = light_taskbar();
+        if self.light.swap(light, Ordering::SeqCst) == light {
+            return;
+        }
+        let icon = load_icon(light);
+        let old = self.icon.swap(icon as usize, Ordering::SeqCst) as HICON;
+        let mut data = icon_data(hwnd, icon, "");
+        data.uFlags = NIF_ICON;
+        unsafe {
+            Shell_NotifyIconW(NIM_MODIFY, &data);
+            DestroyIcon(old);
+        }
+    }
 }
 
 fn icon_data(hwnd: HWND, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
@@ -146,7 +198,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
         }
         WM_TOOLTIP => {
             let tip = state.tooltip.lock().unwrap().clone();
-            let mut data = icon_data(hwnd, state.icon, &tip);
+            let mut data = icon_data(hwnd, state.icon(), &tip);
             data.uFlags = NIF_TIP;
             unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
             0
@@ -156,17 +208,22 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lp
             0
         }
         WM_DESTROY => {
-            let data = icon_data(hwnd, state.icon, "");
+            let data = icon_data(hwnd, state.icon(), "");
             unsafe {
                 Shell_NotifyIconW(NIM_DELETE, &data);
                 PostQuitMessage(0);
             }
             0
         }
+        WM_SETTINGCHANGE => {
+            // Sent to every top-level window when the light or dark mode changes.
+            state.follow_theme(hwnd);
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
         _ if message == state.taskbar_created && message != 0 => {
             // Explorer restarted: add the icon again.
             let tip = state.tooltip.lock().unwrap().clone();
-            unsafe { Shell_NotifyIconW(NIM_ADD, &icon_data(hwnd, state.icon, &tip)) };
+            unsafe { Shell_NotifyIconW(NIM_ADD, &icon_data(hwnd, state.icon(), &tip)) };
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
@@ -192,13 +249,17 @@ impl Tray {
                     ..std::mem::zeroed()
                 };
                 RegisterClassW(&wc);
-                // Resource 1 is the app icon embedded by the app's build script.
-                let mut icon = LoadIconW(instance, 1 as _);
-                if icon.is_null() {
-                    icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
-                }
+                let light = light_taskbar();
+                let icon = load_icon(light);
                 let taskbar_created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
-                let _ = STATE.set(TrayState { sink: Box::new(sink), menu: menu_thread, tooltip: tip_thread.clone(), taskbar_created, icon });
+                let _ = STATE.set(TrayState {
+                    sink: Box::new(sink),
+                    menu: menu_thread,
+                    tooltip: tip_thread.clone(),
+                    taskbar_created,
+                    icon: AtomicUsize::new(icon as usize),
+                    light: AtomicBool::new(light),
+                });
                 let hwnd = CreateWindowExW(0, class.as_ptr(), wide("GFN Flow tray").as_ptr(), WS_POPUP, 0, 0, 0, 0,
                                            std::ptr::null_mut(), std::ptr::null_mut(), instance, std::ptr::null());
                 if hwnd.is_null() {
