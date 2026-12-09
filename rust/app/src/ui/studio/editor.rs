@@ -310,6 +310,7 @@ struct Numbers {
     repeat: String,
     repeat_delay: String,
     step_delay: String,
+    jitter: String,
     ref_width: String,
     ref_height: String,
     login_limit: String,
@@ -350,11 +351,12 @@ impl Draft {
             repeat: m.repeat.to_string(),
             repeat_delay: m.repeat_delay.to_string(),
             step_delay: m.step_delay.to_string(),
+            jitter: m.jitter.to_string(),
             ref_width: m.ref_width.to_string(),
             ref_height: m.ref_height.to_string(),
             login_limit: m.login_limit.to_string(),
         };
-        let defaults = [(m.login_limit, 0), (m.repeat_delay, 0), (m.step_delay, 120), (m.ref_width, 1920), (m.ref_height, 1080)];
+        let defaults = [(m.login_limit, 0), (m.repeat_delay, 0), (m.step_delay, 120), (m.jitter, 0), (m.ref_width, 1920), (m.ref_height, 1080)];
         let advanced_open = defaults.iter().any(|(value, default)| value != default);
         Draft {
             game: GameInputs::new(games, &m.game, &m.title_re),
@@ -652,6 +654,7 @@ impl State {
                 fields.push(("Action delay · ms", "Delay between actions (ms)", &mut numbers.step_delay, 0..=10_000));
                 fields.push(("Reference width", "Reference width", &mut numbers.ref_width, 1..=10_000));
                 fields.push(("Reference height", "Reference height", &mut numbers.ref_height, 1..=10_000));
+                fields.push(("Random delay · %", "Varies each wait and delay by up to this share, so the timing is less regular", &mut numbers.jitter, 0..=50));
                 let mut changed = false;
                 let mut iter = fields.into_iter().peekable();
                 while iter.peek().is_some() {
@@ -1333,6 +1336,7 @@ fn save_draft(page: &mut Page, draft: &mut Draft) -> Result<(), String> {
     m.repeat = number(&draft.numbers.repeat, "Repeat count", 1..=100)?;
     m.repeat_delay = number(&draft.numbers.repeat_delay, "Delay between repeats (ms)", 0..=600_000)?;
     m.step_delay = number(&draft.numbers.step_delay, "Delay between actions (ms)", 0..=10_000)?;
+    m.jitter = number(&draft.numbers.jitter, "Random delay · %", 0..=50)?;
     m.ref_width = number(&draft.numbers.ref_width, "Reference width", 1..=10_000)?;
     m.ref_height = number(&draft.numbers.ref_height, "Reference height", 1..=10_000)?;
     m.login_limit = number(&draft.numbers.login_limit, "Login-only action count (0 = all; Full login plays all)", 0..=1000)?;

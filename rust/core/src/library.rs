@@ -25,6 +25,10 @@ fn yes() -> bool {
     true
 }
 
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LoginAccount {
     pub id: String,
@@ -51,6 +55,10 @@ pub struct Macro {
     pub repeat: i64,
     pub repeat_delay: i64,
     pub step_delay: i64,
+    /// Random delay: each wait and delay varies by up to this percent (0–50). Left out of the
+    /// file while 0, so macros stay as the Python app wrote them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub jitter: i64,
     pub ref_width: i64,
     pub ref_height: i64,
     #[serde(default)]
@@ -218,6 +226,9 @@ pub fn validate(m: &Macro) -> Result<()> {
     if !(0..=600_000).contains(&m.repeat_delay) || !(0..=10_000).contains(&m.step_delay) {
         return Err(Error::msg("Repeat delay must be 0–600000ms; step delay 0–10000ms."));
     }
+    if !(0..=50).contains(&m.jitter) {
+        return Err(Error::msg("Random delay must be 0–50%."));
+    }
     if !(1..=1000).contains(&m.steps.len()) {
         return Err(Error::msg("Add between 1 and 1000 actions."));
     }
@@ -348,6 +359,7 @@ pub fn new_macro(kind: &str) -> Result<Macro> {
         repeat: 1,
         repeat_delay: 500,
         step_delay: 15,
+        jitter: 0,
         ref_width: 1920,
         ref_height: 1080,
         source_profile: String::new(),
@@ -1083,6 +1095,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path().join("library.json"), Vec::new()).unwrap();
         (dir, library)
+    }
+
+    #[test]
+    fn random_delay_is_saved_only_when_set() {
+        let mut m = sample("A", "G", "(?i)g");
+        assert!(!serde_json::to_string(&m).unwrap().contains("jitter"));
+        m.jitter = 20;
+        let text = serde_json::to_string(&m).unwrap();
+        assert!(text.contains("\"jitter\":20"));
+        assert_eq!(serde_json::from_str::<Macro>(&text).unwrap().jitter, 20);
+        m.jitter = 51;
+        assert_eq!(validate(&m).unwrap_err().to_string(), "Random delay must be 0–50%.");
     }
 
     #[test]

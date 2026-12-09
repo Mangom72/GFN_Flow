@@ -108,6 +108,15 @@ pub struct Runner<'a> {
     pub completed: u64,
     held_keys: BTreeSet<u16>,
     held_buttons: BTreeSet<u8>,
+    /// xorshift state for the random delay.
+    rng: std::cell::Cell<u64>,
+}
+
+/// A nonzero seed from the clock and the stack address.
+fn seed() -> u64 {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let local = 0u8;
+    (nanos ^ (&local as *const u8 as u64).rotate_left(32)) | 1
 }
 
 /// The legacy login's own timing: long waits are shortened, as in the original worker.
@@ -138,7 +147,23 @@ impl<'a> Runner<'a> {
             completed: 0,
             held_keys: BTreeSet::new(),
             held_buttons: BTreeSet::new(),
+            rng: std::cell::Cell::new(seed()),
         }
+    }
+
+    /// `milliseconds` moved by a random amount of up to `percent` either way.
+    pub fn vary(&self, milliseconds: u64, percent: i64) -> u64 {
+        if percent <= 0 || milliseconds == 0 {
+            return milliseconds;
+        }
+        let mut x = self.rng.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng.set(x);
+        let unit = (x >> 11) as f64 / (1u64 << 53) as f64; // [0, 1)
+        let factor = 1.0 + (unit * 2.0 - 1.0) * percent.min(50) as f64 / 100.0;
+        (milliseconds as f64 * factor).round() as u64
     }
 
     pub fn check(&self) -> Result<Window> {
@@ -272,7 +297,7 @@ impl<'a> Runner<'a> {
                 let window = self.check()?;
                 (self.progress)(Progress { index: index + 1, total, iteration: iteration + 1, repeat: m.repeat, action: action.kind() });
                 match action {
-                    Action::Wait(ms) => self.wait(*ms as u64)?,
+                    Action::Wait(ms) => self.wait(self.vary(*ms as u64, m.jitter))?,
                     Action::Click(x, y) => {
                         self.click(&window, profile, *x, *y)?;
                         cleared = false;
@@ -338,11 +363,11 @@ impl<'a> Runner<'a> {
                     }
                 }
                 self.completed += 1;
-                self.wait(m.step_delay as u64)?;
+                self.wait(self.vary(m.step_delay as u64, m.jitter))?;
             }
             self.release_inputs()?;
             if iteration + 1 < m.repeat {
-                self.wait(m.repeat_delay as u64)?;
+                self.wait(self.vary(m.repeat_delay as u64, m.jitter))?;
             }
         }
         let _ = step_delay;
@@ -534,6 +559,19 @@ mod tests {
         // Held A and right button are released at the end of the repeat.
         assert!(log.contains(&"keys [(30, false)]".to_string()));
         assert!(log.contains(&"button 1 false".to_string()));
+    }
+
+    #[test]
+    fn random_delay_stays_within_its_share() {
+        let device = Fake { window: game_window(), ..Default::default() };
+        let runner = Runner::new(&device, || Ok(game_window()), |_| {}, Cancel::new());
+        assert_eq!(runner.vary(500, 0), 500);
+        assert_eq!(runner.vary(0, 30), 0);
+        let values: Vec<u64> = (0..2000).map(|_| runner.vary(1000, 20)).collect();
+        assert!(values.iter().all(|v| (800..=1200).contains(v)), "{values:?}");
+        // Spread over the range, not stuck at one value.
+        assert!(values.iter().any(|v| *v < 900) && values.iter().any(|v| *v > 1100));
+        assert!((0..500).map(|_| runner.vary(1000, 90)).all(|v| (500..=1500).contains(&v)), "capped at 50%");
     }
 
     #[test]
