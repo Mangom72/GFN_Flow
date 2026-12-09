@@ -3,10 +3,14 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{self, RichText};
+use egui::class::HasClasses as _;
 use gfn_core::settings::{AFK_SCOPES, F9_SCOPES, REQUIRED_SHORTCUTS, SHORTCUT_ACTIONS, SIZES, default_shortcuts, shortcut_error, shortcut_label};
 use serde_json::{Value, json};
 
-use super::{DANGER, MUTED, Page, Typed, help, muted, section, typed_key};
+use super::{
+    DANGER, DANGER_CLASS, HOVER, MUTED, PRIMARY, Page, SELECTED, TEXT, Typed, bar_section, combo, field_label, fit_combo, font, help,
+    icon_button, muted, section, switch, typed_key,
+};
 use crate::controller::Command;
 use crate::model::{CaptureOwner, View};
 
@@ -59,70 +63,85 @@ impl State {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        ui.spacing_mut().item_spacing.y = 12.0;
         ui.horizontal(|ui| {
-            if ui.button("←").on_hover_text(page.tr("Back")).clicked() {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if icon_button(ui, "go-previous", &page.tr("Back"), true).clicked() {
                 self.leave(page);
             }
-            super::heading(ui, page.tr("Settings"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("×").on_hover_text(page.tr("Close")).clicked() {
+                if icon_button(ui, "window-close", &page.tr("Close"), true).clicked() {
                     self.target = None;
                     page.cmd(Command::Close);
                 }
-                muted(ui, page.tr("Saved automatically"));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    super::heading(ui, page.tr("Settings"));
+                });
             });
         });
         if self.target.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.leave(page);
         }
-        if !self.notice.is_empty() {
-            ui.label(RichText::new(page.tr(&self.notice)).color(DANGER));
-        }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            section(ui, page.tr("Appearance"));
-            self.row(ui, page, "Language", |ui, page, state| {
-                let current = page.m.settings.str("language").to_string();
-                for (value, label) in [("ko", "한국어"), ("en", "English")] {
-                    if ui.selectable_label(current == value, label).clicked() && current != value {
-                        state.change(page, "language", json!(value));
-                    }
-                }
+        // The notice and "Saved automatically" sit under the scrolled content (pack_end).
+        let footer = 24.0 + if self.notice.is_empty() { 0.0 } else { 26.0 };
+        let size = egui::vec2(ui.available_width(), (ui.available_height() - footer - 12.0).max(60.0));
+        ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_min_size(size);
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                self.content(ui, page);
             });
-            self.row(ui, page, "Page animations", |ui, page, state| {
-                let mut on = page.m.settings.bool("animations");
-                if ui.checkbox(&mut on, "").changed() {
-                    state.change(page, "animations", json!(on));
-                }
-            });
-            self.row(ui, page, "Widget size", |ui, page, state| {
-                let current = page.m.settings.str("size").to_string();
-                for (value, _) in SIZES.iter().rev() {
-                    let label = page.tr(&capitalize(value));
-                    if ui.selectable_label(current == *value, label).clicked() && current != *value {
-                        state.change(page, "size", json!(value));
-                    }
-                }
-            });
-            section(ui, page.tr("F9 behavior"));
-            self.choice(ui, page, "Open the picker", "f9_scope", &F9_SCOPES);
-            self.row(ui, page, "Run login macro on first F9", |ui, page, state| {
-                let mut on = page.m.settings.bool("first_f9");
-                if ui.checkbox(&mut on, "").changed() {
-                    state.change(page, "first_f9", json!(on));
-                }
-            });
-            self.row(ui, page, "Reopen picker after normal macros", |ui, page, state| {
-                let mut on = page.m.settings.bool("reopen_after_macro");
-                if ui.checkbox(&mut on, "").changed() {
-                    state.change(page, "reopen_after_macro", json!(on));
-                }
-            });
-            section(ui, page.tr("Anti-AFK"));
-            self.choice(ui, page, "Keep GFN alive", "afk_scope", &AFK_SCOPES);
-            self.vpn.ui(ui, page);
-            self.shortcuts(ui, page);
-            self.games(ui, page);
         });
+        if !self.notice.is_empty() {
+            ui.label(RichText::new(page.tr(&self.notice)).color(DANGER).size(11.0));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            help(ui, &page.tr("Saved automatically"));
+        });
+    }
+
+    fn content(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        section(ui, page.tr("Appearance"));
+        self.row(ui, page, "Language", |ui, page, state| {
+            let current = page.m.settings.str("language").to_string();
+            let options = [("en", "English"), ("ko", "한국어")];
+            let titles: Vec<String> = options.iter().map(|(_, t)| t.to_string()).collect();
+            let selected = options.iter().find(|(v, _)| *v == current).map(|(_, t)| *t).unwrap_or("English");
+            let mut choice = current.clone();
+            fit_combo(ui, "settings-language", selected, &titles).show_ui(ui, |ui| {
+                for (value, title) in options {
+                    ui.selectable_value(&mut choice, value.to_string(), title);
+                }
+            });
+            if choice != current {
+                state.change(page, "language", json!(choice));
+            }
+        });
+        self.toggle(ui, page, "Page animations", "animations");
+        self.row(ui, page, "Widget size", |ui, page, state| {
+            let current = page.m.settings.str("size").to_string();
+            let titles: Vec<String> = SIZES.iter().map(|(v, _)| page.tr(&capitalize(v))).collect();
+            let selected = SIZES.iter().position(|(v, _)| *v == current).map(|i| titles[i].clone()).unwrap_or_default();
+            let mut choice = current.clone();
+            fit_combo(ui, "settings-size", &selected, &titles).show_ui(ui, |ui| {
+                for ((value, _), title) in SIZES.iter().zip(&titles) {
+                    ui.selectable_value(&mut choice, value.to_string(), title);
+                }
+            });
+            if choice != current {
+                state.change(page, "size", json!(choice));
+            }
+        });
+        bar_section(ui, &page.tr("F9 behavior"), None);
+        self.choice(ui, page, "Open the picker", "f9_scope", &F9_SCOPES);
+        self.toggle(ui, page, "Run login macro on first F9", "first_f9");
+        self.toggle(ui, page, "Reopen picker after normal macros", "reopen_after_macro");
+        bar_section(ui, &page.tr("Anti-AFK"), None);
+        self.choice(ui, page, "Keep GFN alive", "afk_scope", &AFK_SCOPES);
+        bar_section(ui, &page.tr("Game detection"), Some(&page.tr(info("Game detection"))));
+        self.games(ui, page);
+        self.vpn.ui(ui, page);
+        self.shortcuts(ui, page);
     }
 
     fn leave(&mut self, page: &mut Page) {
@@ -131,9 +150,12 @@ impl State {
         page.cmd(Command::Show(View::Picker));
     }
 
+    /// A settings row: the title (with its (i) when explained) on the left, the control on the right.
     fn row(&mut self, ui: &mut egui::Ui, page: &mut Page, title: &str, control: impl FnOnce(&mut egui::Ui, &mut Page, &mut Self)) {
         ui.horizontal(|ui| {
-            ui.label(page.tr(title));
+            ui.set_min_height(28.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.label(RichText::new(page.tr(title)).size(13.0).color(TEXT));
             let detail = info(title);
             if !detail.is_empty() {
                 help(ui, &page.tr(detail));
@@ -142,17 +164,36 @@ impl State {
         });
     }
 
-    fn choice(&mut self, ui: &mut egui::Ui, page: &mut Page, title: &str, key: &str, options: &[(&str, &str)]) {
-        ui.horizontal(|ui| {
-            ui.label(page.tr(title));
-            help(ui, &page.tr(info(title)));
-        });
-        let current = page.m.settings.str(key).to_string();
-        for (value, label) in options {
-            if ui.radio(current == *value, page.tr(label)).clicked() && current != *value {
-                self.change(page, key, json!(value));
+    fn toggle(&mut self, ui: &mut egui::Ui, page: &mut Page, title: &str, key: &str) {
+        self.row(ui, page, title, |ui, page, state| {
+            let mut on = page.m.settings.bool(key);
+            if switch(ui, &mut on).changed() {
+                state.change(page, key, json!(on));
             }
-        }
+        });
+    }
+
+    /// A vertical row: the title above a full-width combo of the choices.
+    fn choice(&mut self, ui: &mut egui::Ui, page: &mut Page, title: &str, key: &str, options: &[(&str, &str)]) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.label(RichText::new(page.tr(title)).size(13.0).color(TEXT));
+                help(ui, &page.tr(info(title)));
+            });
+            let current = page.m.settings.str(key).to_string();
+            let selected = options.iter().find(|(v, _)| *v == current).map(|(_, l)| page.tr(l)).unwrap_or_default();
+            let mut choice = current.clone();
+            combo(("settings-choice", key), selected, ui.available_width()).show_ui(ui, |ui| {
+                for (value, label) in options {
+                    ui.selectable_value(&mut choice, value.to_string(), page.tr(label));
+                }
+            });
+            if choice != current {
+                self.change(page, key, json!(choice));
+            }
+        });
     }
 
     fn change(&mut self, page: &mut Page, key: &str, value: Value) {
@@ -168,13 +209,12 @@ impl State {
     // ----- shortcuts -----
 
     fn shortcuts(&mut self, ui: &mut egui::Ui, page: &mut Page) {
-        ui.horizontal(|ui| {
-            section(ui, page.tr("Shortcuts"));
-            help(
-                ui,
-                &page.tr("Global keys that work in any app, including GFN. Clear a key to leave it unassigned; Open / stop macros always needs one. Macros can have their own keys in Macro Studio."),
-            );
-        });
+        ui.add_space(4.0);
+        bar_section(
+            ui,
+            &page.tr("Shortcuts"),
+            Some(&page.tr("Global keys that work in any app, including GFN. Open / stop macros: opens this popup or stops a running macro. VPN on / off: connects or disconnects the VPN. Anti-AFK on / off: starts or stops anti-AFK. Toggle hotspot: turns Windows Mobile Hotspot on or off. Clear a key to leave it unassigned; Open / stop macros always needs one. Macros can have their own keys in Macro Studio.")),
+        );
         // A key arrives either from the window (unregistered keys) or from the global hotkey
         // layer while capturing (keys this app has registered).
         if let Some(target) = self.target.clone() {
@@ -197,13 +237,13 @@ impl State {
         }
         for (action, title) in SHORTCUT_TITLES {
             ui.horizontal(|ui| {
-                ui.label(page.tr(title));
+                ui.set_min_height(28.0);
+                ui.label(RichText::new(page.tr(title)).size(13.0).color(TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
                     let key = page.m.shortcut_name(action);
-                    if !REQUIRED_SHORTCUTS.contains(&action)
-                        && !key.is_empty()
-                        && ui.button("×").on_hover_text(page.tr("Clear shortcut")).clicked()
-                    {
+                    if !REQUIRED_SHORTCUTS.contains(&action) && icon_button(ui, "edit-clear", &page.tr("Clear shortcut"), !key.is_empty()).clicked() {
+                        self.target = Some(action.to_string());
                         self.save(page, action, String::new());
                     }
                     let waiting = self.target.as_deref() == Some(action);
@@ -214,7 +254,8 @@ impl State {
                     } else {
                         key
                     };
-                    if ui.selectable_label(waiting, label).clicked() {
+                    let button = egui::Button::new(RichText::new(label).font(font(13.0, 600))).min_size(egui::vec2(90.0, 28.0)).selected(waiting);
+                    if ui.add(button).clicked() {
                         if waiting {
                             self.stop(page);
                         } else {
@@ -233,11 +274,13 @@ impl State {
             self.status.clone()
         };
         if !warning.is_empty() {
-            ui.label(RichText::new(page.tr(&warning)).color(MUTED));
+            muted(ui, page.tr(&warning));
         }
-        if ui.button(page.tr("Restore default shortcuts")).clicked() {
-            self.apply(page, default_shortcuts());
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if ui.button(page.tr("Restore default shortcuts")).clicked() {
+                self.apply(page, default_shortcuts());
+            }
+        });
     }
 
     fn stop(&mut self, page: &mut Page) {
@@ -288,10 +331,6 @@ impl State {
     // ----- game detection -----
 
     fn games(&mut self, ui: &mut egui::Ui, page: &mut Page) {
-        ui.horizontal(|ui| {
-            section(ui, page.tr("Game detection"));
-            help(ui, &page.tr(info("Game detection")));
-        });
         let names = |games: &[gfn_core::library::GameEntry]| {
             let mut names: Vec<String> = games.iter().map(|g| g.name.clone()).collect();
             names.sort_by_key(|n| n.to_lowercase());
@@ -300,51 +339,83 @@ impl State {
         };
         let detected = names(page.m.library.games());
         let blocked = names(page.m.library.blacklist());
-        muted(ui, page.tr("Detected games"));
-        list(ui, "detected", &detected, &mut self.detected, &page.tr("No detected games yet."));
         let idle = !page.m.busy;
-        if ui.add_enabled(idle && self.detected.is_some(), egui::Button::new(page.tr("Delete detected game"))).clicked()
-            && let Some(name) = self.detected.take() {
-                self.games_status = match page.m.library.move_game(&name, false, false) {
-                    Ok(()) => "Game added to the blacklist.".into(),
-                    Err(error) => error.to_string(),
-                };
-                page.cmd(Command::LibraryChanged);
-            }
-        muted(ui, page.tr("Blacklist"));
-        list(ui, "blocked", &blocked, &mut self.blocked, &page.tr("No blocked games."));
-        ui.horizontal(|ui| {
-            for (title, restore) in [("Unblock and restore", true), ("Remove only", false)] {
-                if ui.add_enabled(idle && self.blocked.is_some(), egui::Button::new(page.tr(title))).clicked()
-                    && let Some(name) = self.blocked.take() {
-                        self.games_status = match page.m.library.move_game(&name, true, restore) {
-                            Ok(()) if restore => "Game restored.".into(),
-                            Ok(()) => "Game removed from the blacklist.".into(),
-                            Err(error) => error.to_string(),
-                        };
-                        page.cmd(Command::LibraryChanged);
-                    }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            field_label(ui, page.tr("Detected games"));
+            list(ui, "detected", &detected, &mut self.detected, &page.tr("No detected games."));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                let button = egui::Button::new(page.tr("Delete detected game")).with_class(DANGER_CLASS);
+                if ui
+                    .add_enabled(idle && self.detected.is_some(), button)
+                    .on_hover_text(page.tr("Remove the game from detection and add it to the blacklist."))
+                    .clicked()
+                    && let Some(name) = self.detected.take()
+                {
+                    self.games_status = match page.m.library.move_game(&name, false, false) {
+                        Ok(()) => "Game added to the blacklist.".into(),
+                        Err(error) => error.to_string(),
+                    };
+                    page.cmd(Command::LibraryChanged);
+                }
+            });
+            field_label(ui, page.tr("Blacklist"));
+            list(ui, "blocked", &blocked, &mut self.blocked, &page.tr("The blacklist is empty."));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let mut pressed = None;
+                let forget = ui
+                    .add_enabled(idle && self.blocked.is_some(), egui::Button::new(page.tr("Remove only")))
+                    .on_hover_text(page.tr("Remove from the blacklist without restoring. Future detection is allowed."));
+                if forget.clicked() {
+                    pressed = Some(false);
+                }
+                if ui.add_enabled(idle && self.blocked.is_some(), egui::Button::new(page.tr("Unblock and restore")).with_class(PRIMARY)).clicked() {
+                    pressed = Some(true);
+                }
+                if let Some(restore) = pressed
+                    && let Some(name) = self.blocked.take()
+                {
+                    self.games_status = match page.m.library.move_game(&name, true, restore) {
+                        Ok(()) if restore => "Game restored.".into(),
+                        Ok(()) => "Game removed from the blacklist.".into(),
+                        Err(error) => error.to_string(),
+                    };
+                    page.cmd(Command::LibraryChanged);
+                }
+            });
+            if !self.games_status.is_empty() {
+                muted(ui, page.tr(&self.games_status));
             }
         });
-        if !self.games_status.is_empty() {
-            muted(ui, page.tr(&self.games_status));
-        }
     }
 }
 
+/// A game list (ListBox.macro-list in a 56–150 px scroller): one name per row, or its placeholder.
 fn list(ui: &mut egui::Ui, id: &str, names: &[String], selected: &mut Option<String>, empty: &str) {
-    egui::Frame::new().fill(super::BACKGROUND).corner_radius(6).inner_margin(4).show(ui, |ui| {
-        egui::ScrollArea::vertical().id_salt(id).max_height(140.0).auto_shrink([false, true]).show(ui, |ui| {
-            if names.is_empty() {
-                muted(ui, empty);
+    let height = (names.len().max(1) as f32 * 34.0).clamp(56.0, 150.0);
+    egui::ScrollArea::vertical().id_salt(id).min_scrolled_height(height).max_height(150.0).auto_shrink([false, true]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if names.is_empty() {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::hover());
+            ui.painter().text(egui::pos2(rect.left() + 20.0, rect.top() + 18.0), egui::Align2::LEFT_CENTER, empty, egui::FontId::proportional(12.0), MUTED);
+            return;
+        }
+        for name in names {
+            let on = selected.as_ref() == Some(name);
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
+            if on {
+                ui.painter().rect_filled(rect, 0, SELECTED);
+            } else if response.hovered() {
+                ui.painter().rect_filled(rect, 5, HOVER);
             }
-            for name in names {
-                let on = selected.as_ref() == Some(name);
-                if ui.add_sized([ui.available_width(), 26.0], egui::Button::selectable(on, name.as_str())).clicked() {
-                    *selected = if on { None } else { Some(name.clone()) };
-                }
+            let galley = ui.painter().layout(name.clone(), font(14.0, 600), TEXT, rect.width() - 32.0);
+            ui.painter().galley(egui::pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+            if response.clicked() {
+                *selected = if on { None } else { Some(name.clone()) };
             }
-        });
+            response.on_hover_text(name);
+        }
     });
 }
 

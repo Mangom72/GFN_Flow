@@ -112,9 +112,6 @@ impl State {
                     if row.full_login && ui.add_enabled(enabled, labeled(ui.ctx(), "media-skip-forward", page.tr("Full login"))).clicked() {
                         page.cmd(Command::Run { id: row.id.clone(), full: true, account: None });
                     }
-                    if game.is_none() && ui.add_enabled(!page.m.busy, labeled(ui.ctx(), "media-playback-start", page.tr("Run on next F9"))).clicked() {
-                        page.cmd(Command::Queue(row.id.clone()));
-                    }
                 });
                 ui.add_space(8.0);
                 rule(ui);
@@ -142,7 +139,7 @@ impl State {
                 if icon_button(ui, "view-grid", &page.tr("Manage macros"), !page.m.busy).clicked() {
                     page.cmd(Command::Show(View::Studio));
                 }
-                if page.m.pending.is_some() && icon_button(ui, "media-playback-stop", &page.tr("Stop"), true).clicked() {
+                if (page.m.pending.is_some() || page.m.point_capture.is_some() || page.m.armed()) && icon_button(ui, "media-playback-stop", &page.tr("Stop"), true).clicked() {
                     page.cmd(Command::CancelPending);
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

@@ -439,12 +439,12 @@ pub fn spin(ui: &mut egui::Ui, text: &mut String, range: std::ops::RangeInclusiv
         .corner_radius(5)
         .inner_margin(Margin::symmetric(8, 5))
         .show(ui, |ui| {
-            ui.set_width(width - 18.0);
+            ui.set_width(width - 20.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.spacing_mut().button_padding = egui::vec2(5.0, 5.0);
                 let buttons = 56.0;
-                let entry = ui.add(egui::TextEdit::singleline(text).desired_width((ui.available_width() - buttons - 8.0).max(30.0)).min_size(egui::vec2(0.0, 30.0)));
+                let entry = ui.add(egui::TextEdit::singleline(text).desired_width((ui.available_width() - buttons - 8.0 - 16.0).max(30.0)).min_size(egui::vec2(0.0, 30.0)));
                 changed |= entry.changed();
                 ui.add_space(8.0);
                 let current = text.trim().parse::<i64>().ok();
@@ -505,4 +505,46 @@ pub fn text_tabs(ui: &mut egui::Ui, titles: &[String], open: &mut usize) {
         }
     });
     ui.painter().hline(ui.max_rect().x_range(), top + 32.5, egui::Stroke::new(1.0, LINE));
+}
+
+/// A Gtk.Switch: a 46×26 pill, the accent when on, with a light knob.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(46.0, 26.0), egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_responsive(response.id, *on);
+    let painter = ui.painter();
+    let (fill, border) = if *on { (ACCENT, ACCENT) } else { (SURFACE, LINE) };
+    let fade = if ui.is_enabled() { 1.0 } else { 0.5 };
+    painter.rect(rect, 13, fill.gamma_multiply(fade), egui::Stroke::new(1.0, border.gamma_multiply(fade)), egui::StrokeKind::Inside);
+    let x = egui::lerp((rect.left() + 13.0)..=(rect.right() - 13.0), t);
+    painter.circle_filled(egui::pos2(x, rect.center().y), 11.0, TEXT.gamma_multiply(fade));
+    if response.has_focus() {
+        painter.rect_stroke(rect.expand(1.0), 14, egui::Stroke::new(1.0, ACCENT), egui::StrokeKind::Outside);
+    }
+    response
+}
+
+/// A section that opens a new block (.context-bar on a .section): a rule, then the muted title.
+pub fn bar_section(ui: &mut egui::Ui, title: &str, info: Option<&str>) {
+    ui.add_space(8.0);
+    rule(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        section(ui, title);
+        if let Some(info) = info {
+            help(ui, info);
+        }
+    });
+}
+
+/// A compact ComboBoxText sized to its longest option, as GTK draws one in a settings row.
+pub fn fit_combo(ui: &egui::Ui, id: impl egui::AsIdSalt, selected: &str, options: &[String]) -> egui::ComboBox<'static> {
+    let widest = options
+        .iter()
+        .map(|o| ui.painter().layout_no_wrap(o.clone(), font(13.0, 500), TEXT).size().x)
+        .fold(0.0_f32, f32::max);
+    combo(id, selected, widest + 14.0 + 16.0 + 10.0)
 }

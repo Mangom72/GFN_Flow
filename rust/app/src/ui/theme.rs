@@ -106,7 +106,7 @@ pub fn style(ctx: &egui::Context) {
     visuals.window_corner_radius = CornerRadius::same(6);
     visuals.menu_corner_radius = CornerRadius::same(6);
     visuals.disabled_alpha = 0.55;
-    visuals.weak_text_color = Some(MUTED);
+    visuals.weak_text_color = Some(Color32::from_rgb(0x86, 0x86, 0x90));
     let radius = CornerRadius::same(5);
     for (widget, fill, text) in [
         (&mut visuals.widgets.noninteractive, Color32::TRANSPARENT, TEXT),
