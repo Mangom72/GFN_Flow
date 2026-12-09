@@ -628,8 +628,9 @@ mod tests {
         std::fs::write(path, out).unwrap();
     }
 
-    /// Renders sample HUDs to target/hud-snaps for comparing with the GTK renders:
-    /// `cargo test -p gfn-windows hud_snapshots -- --ignored`.
+    /// Renders sample HUDs to target/hud-snaps and compares them with tests/hud-golden, byte for
+    /// byte (GDI draws the same pixels each time): `cargo test -p gfn-windows hud_snapshots --
+    /// --ignored`. `GFN_UPDATE_SNAPSHOTS=1` rewrites the golden images after an intended change.
     #[test]
     #[ignore]
     fn hud_snapshots() {
@@ -670,9 +671,21 @@ mod tests {
             ),
             ("afk-compact", HudContent { dot: Dot::Mouse, compact: true, ..HudContent::default() }),
         ];
+        let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/hud-golden");
+        let update = std::env::var_os("GFN_UPDATE_SNAPSHOTS").is_some();
+        let mut changed = Vec::new();
         for (name, content) in samples {
             let (width, height, pixels) = render_pixels(&content, 1.0);
-            write_png(&dir.join(format!("{name}.png")), width, height, &pixels);
+            let path = dir.join(format!("{name}.png"));
+            write_png(&path, width, height, &pixels);
+            let expected = golden.join(format!("{name}.png"));
+            if update {
+                std::fs::create_dir_all(&golden).unwrap();
+                std::fs::copy(&path, &expected).unwrap();
+            } else if std::fs::read(&expected).ok() != std::fs::read(&path).ok() {
+                changed.push(name);
+            }
         }
+        assert!(changed.is_empty(), "HUDs differ from tests/hud-golden: {changed:?} (new renders in {})", dir.display());
     }
 }
