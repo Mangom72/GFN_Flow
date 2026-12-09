@@ -243,6 +243,12 @@ pub struct Model {
     pub visual: Visual,
     /// Controller navigation for the popup, applied as key presses on the next frame.
     pub nav: Vec<Nav>,
+    /// The picker asked Macro Studio for a new macro of this game with recording armed.
+    pub record_new: bool,
+    /// Waiting for F9 in the matching game to capture the pointer as a click position.
+    pub point_capture: Option<RecordRequest>,
+    /// The captured click position, for the editor that asked.
+    pub captured_point: Option<(i64, i64)>,
     /// A test snapshot of the popup to save (`gfn-flow snap:<name>`).
     pub snapshot: Option<String>,
     /// Test clicks (`gfn-flow click:<x>,<y>`), in logical points.

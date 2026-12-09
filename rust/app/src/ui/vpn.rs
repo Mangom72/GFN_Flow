@@ -24,22 +24,6 @@ fn pair(value: &Value) -> Option<(String, String)> {
     Some((value[0].as_str()?.to_string(), value[1].as_str()?.to_string()))
 }
 
-/// A unix time as local "MM-DD HH:MM".
-fn local_time(seconds: f64) -> String {
-    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-    let ticks = ((seconds + 11_644_473_600.0) * 10_000_000.0) as u64;
-    let file = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-    unsafe {
-        let mut utc: SYSTEMTIME = std::mem::zeroed();
-        let mut local: SYSTEMTIME = std::mem::zeroed();
-        if FileTimeToSystemTime(&file, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0 {
-            return String::new();
-        }
-        format!("{:02}-{:02} {:02}:{:02}", local.wMonth, local.wDay, local.wHour, local.wMinute)
-    }
-}
-
 /// Python's `f"{value:g}"` for the one-decimal values in reports.
 fn short(value: f64) -> String {
     let text = format!("{value:.1}");
@@ -241,7 +225,7 @@ impl State {
         } else if let Some(best) = report["best"]["hostname"].as_str() {
             let mut text = gfn_core::i18n::format(&page.tr("Next connection: {server}\nTested {time}"), &[
                 ("server", best),
-                ("time", &local_time(report["tested_at"].as_f64().unwrap_or(0.0))),
+                ("time", &super::local_time(report["tested_at"].as_f64().unwrap_or(0.0))),
             ]);
             if direct_connection_is_fastest(&report) {
                 text.push('\n');
@@ -255,7 +239,7 @@ impl State {
         if !error.is_empty() && report["results"].as_array().is_some_and(|r| !r.is_empty()) && report["tested_at"].is_number() {
             muted(ui, gfn_core::i18n::format(&page.tr("Previous results · {time}"), &[(
                 "time",
-                &local_time(report["tested_at"].as_f64().unwrap_or(0.0)),
+                &super::local_time(report["tested_at"].as_f64().unwrap_or(0.0)),
             )]));
         }
         if running {

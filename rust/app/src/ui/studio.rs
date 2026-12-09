@@ -1,52 +1,72 @@
-//! Macro Studio: the library, the macro editor, the trash and the run history.
+//! Macro Studio: the library (with its hidden and deleted filters), the macro editor, import /
+//! export and the run history, laid out as macro_manager.py.
 
 use eframe::egui::{self, RichText};
+use egui::class::HasClasses as _;
 use gfn_core::detection::game_name;
-use gfn_core::library::{Library, Macro, Secrets, new_macro, validate};
+use gfn_core::library::{Library, Macro, Secrets, new_macro};
 use gfn_core::pattern;
-use gfn_core::settings::{shortcut_error, shortcut_label};
-use gfn_core::steps::parse_step;
 use gfn_windows::credentials::CredentialStore;
 
-use super::{ACCENT, DANGER, MUTED, Page, SUCCESS, Typed, danger, help, muted, primary, section, typed_key};
+use super::{
+    ACCENT, DANGER, DANGER_CLASS, LINE, MUTED, PRIMARY, Page, RAISED, SUCCESS, TEXT, font, group_empty, group_header,
+    help, icon, icon_button, icon_button_class, muted, rule, section,
+};
 use crate::controller::Command;
-use crate::model::{CaptureOwner, RecordRequest, RecordResult, View};
+use crate::model::View;
+
+mod accounts;
+mod editor;
+
+use editor::Draft;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Tab {
     #[default]
     Library,
-    Trash,
     History,
     Workflows,
 }
 
-struct Draft {
-    m: Macro,
-    is_new: bool,
-    steps: String,
-    account: String,
-    loaded_account: String,
-    password: String,
-    capturing: bool,
-    confirm_delete: bool,
-    /// The recording page replaces the form while it is open.
-    recording: bool,
-    record_keyboard: bool,
-    record_mouse: bool,
-    record_replace: bool,
-    /// The actions, action delay and login limit from before the last recording.
-    record_undo: Option<(String, i64, i64)>,
+const TABS: [(Tab, &str, &str); 3] = [
+    (Tab::Library, "Library", "view-list"),
+    (Tab::History, "History", "document-open-recent"),
+    (Tab::Workflows, "Visual Workflows", "image-x-generic"),
+];
+
+/// The library filter: visible macros, all including hidden, or the deleted ones.
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum Filter {
+    #[default]
+    Visible,
+    All,
+    Deleted,
 }
+
+/// The import / export page.
+struct Files {
+    exporting: bool,
+    path: String,
+    overwrite: bool,
+}
+
 
 #[derive(Default)]
 pub struct State {
     tab: Tab,
     workflows: super::workflows::State,
     search: String,
+    filter: Filter,
+    selected: Option<String>,
+    files: Option<Files>,
     draft: Option<Draft>,
+    /// Login accounts of the macro being edited, over the editor.
+    accounts: Option<accounts::Accounts>,
     status: String,
     error: bool,
+    /// The header's back button was pressed while a page below the tabs was open.
+    back: bool,
+    focus_search: bool,
 }
 
 impl State {
@@ -56,6 +76,9 @@ impl State {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        if std::mem::take(&mut page.m.record_new) {
+            self.record_new(page);
+        }
         if self.draft.is_none() {
             // The editor that asked for this recording is gone: nothing to merge into.
             if let Some(result) = page.m.record_result.take() {
@@ -66,157 +89,453 @@ impl State {
                 self.say(notice, true);
             }
         }
-        if self.draft.is_some() {
-            self.editor(ui, page);
-            return;
-        }
-        ui.horizontal(|ui| {
-            if ui.button("←").on_hover_text(page.tr("Back")).clicked() {
-                page.cmd(Command::Show(View::Picker));
+        ui.spacing_mut().item_spacing.y = 10.0;
+        self.header(ui, page);
+        self.shortcuts(ui, page);
+        // The notice line sits under every page (.status: a top border, 8 px padding).
+        let notice = !self.status.is_empty() && !(self.tab == Tab::Workflows && self.draft.is_none() && self.files.is_none());
+        let notice_height = if notice { 10.0 + 1.0 + 8.0 + 14.0 } else { 0.0 };
+        let size = egui::vec2(ui.available_width(), (ui.available_height() - notice_height).max(40.0));
+        ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_min_size(size);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            if self.accounts.is_some() {
+                self.accounts_page(ui, page);
+            } else if self.draft.is_some() {
+                self.editor(ui, page);
+            } else if self.files.is_some() {
+                self.files(ui, page);
+            } else {
+                self.tabs(ui, page);
+                ui.add_space(2.0);
+                match self.tab {
+                    Tab::Workflows => self.workflows.ui(ui, page),
+                    Tab::Library => self.library(ui, page),
+                    Tab::History => history(ui, page),
+                }
             }
-            super::heading(ui, page.tr("Macro Studio"));
+        });
+        if notice {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(10.0);
+            rule(ui);
+            ui.add_space(8.0);
+            let text = page.tr(&self.status);
+            let color = if self.error { DANGER } else { MUTED };
+            ui.add(egui::Label::new(RichText::new(&text).color(color).size(11.0)).truncate()).on_hover_text(&text);
+        }
+    }
+
+    /// Where the back button goes from here, as macro_manager.back_target().
+    fn back_target(&self) -> &'static str {
+        if self.accounts.is_some() {
+            return "Back to macro";
+        }
+        match &self.draft {
+            Some(draft) if draft.recording => "Back to actions",
+            Some(_) => "Back to library",
+            None if self.files.is_some() || self.tab != Tab::Library => "Back to library",
+            None => "Back to game macros",
+        }
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let target = self.back_target();
+            let running = page.m.recording.is_some() && !page.m.armed();
+            if icon_button(ui, "go-previous", &page.tr(target), !running).clicked() {
+                self.go_back(page);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("×").on_hover_text(page.tr("Close")).clicked() {
+                if icon_button(ui, "window-close", &page.tr("Close"), true).clicked() {
                     page.cmd(Command::Close);
                 }
+                if icon_button(ui, "emblem-system", &page.tr("Settings"), true).clicked() {
+                    page.cmd(Command::Show(View::Settings));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    super::heading(ui, page.tr("Macro Studio"));
+                });
             });
         });
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    }
+
+    fn go_back(&mut self, page: &mut Page) {
+        if self.draft.is_some() || self.accounts.is_some() {
+            self.back = true; // The editor handles it: it may need to confirm leaving.
+        } else if self.files.is_some() {
+            self.files = None;
+        } else if self.tab != Tab::Library {
+            self.tab = Tab::Library;
+        } else {
             page.cmd(Command::Show(View::Picker));
         }
+    }
+
+    /// Ctrl+1–3 tabs, Ctrl+F search, Ctrl+N new macro, Esc back / unselect, Delete.
+    fn shortcuts(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        let browsing = self.draft.is_none() && self.files.is_none();
+        let (keys, find, new, escape, delete) = ui.input_mut(|i| {
+            let keys = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3].map(|key| i.consume_key(egui::Modifiers::CTRL, key));
+            (
+                keys,
+                i.consume_key(egui::Modifiers::CTRL, egui::Key::F),
+                browsing && self.tab != Tab::Workflows && i.consume_key(egui::Modifiers::CTRL, egui::Key::N),
+                browsing && i.key_pressed(egui::Key::Escape),
+                i.key_pressed(egui::Key::Delete),
+            )
+        });
+        if browsing && let Some(index) = keys.iter().position(|pressed| *pressed) {
+            self.tab = TABS[index].0;
+        }
+        if find && self.draft.is_none() {
+            self.files = None;
+            self.tab = Tab::Library;
+            self.focus_search = true;
+        }
+        if new {
+            self.open(page, None, "normal");
+        }
+        if escape {
+            if self.tab != Tab::Library {
+                self.tab = Tab::Library;
+            } else if self.selected.is_some() {
+                self.selected = None;
+            } else {
+                page.cmd(Command::Close);
+            }
+        }
+        let typing = ui.memory(|m| m.focused().is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some()));
+        if delete && browsing && self.tab == Tab::Library && !typing {
+            self.act(page, "delete");
+        }
+    }
+
+    /// The icon tabs (.studio-tabs): the open one is raised, underlined and shows its title.
+    fn tabs(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        let top = ui.cursor().top();
         ui.horizontal(|ui| {
-            for (tab, title) in [(Tab::Library, "Library"), (Tab::Trash, "Trash"), (Tab::History, "History"), (Tab::Workflows, "Visual Workflows")] {
-                if ui.selectable_label(self.tab == tab, page.tr(title)).clicked() {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (tab, title, icon_name) in TABS {
+                let open = self.tab == tab;
+                let title = page.tr(title);
+                let label = open.then(|| ui.painter().layout_no_wrap(title.clone(), font(13.0, 600), TEXT));
+                let width = 10.0 + 16.0 + label.as_ref().map_or(0.0, |g| 5.0 + g.size().x);
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
+                let hovered = response.hovered();
+                let color = if open || hovered { TEXT } else { MUTED };
+                if open {
+                    let radius = egui::CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 };
+                    ui.painter().rect_filled(rect, radius, RAISED);
+                    let line = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 2.0), rect.max);
+                    ui.painter().rect_filled(line, 0, ACCENT);
+                }
+                if response.has_focus() {
+                    ui.painter().rect_stroke(rect, 5, egui::Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+                }
+                let middle = rect.center().y - 1.0;
+                let image = egui::Rect::from_min_size(egui::pos2(rect.left() + 5.0, middle - 8.0), egui::vec2(16.0, 16.0));
+                icon(ui.ctx(), icon_name).tint(color).paint_at(ui, image);
+                if let Some(galley) = label {
+                    let pos = egui::pos2(image.right() + 5.0, middle - galley.size().y / 2.0);
+                    ui.painter().galley(pos, galley, color);
+                }
+                if response.on_hover_text(&title).clicked() {
                     self.tab = tab;
                 }
             }
         });
-        if !self.status.is_empty() && self.tab != Tab::Workflows {
-            ui.label(RichText::new(page.tr(&self.status)).color(if self.error { DANGER } else { MUTED }).size(12.0));
-        }
-        match self.tab {
-            Tab::Workflows => self.workflows.ui(ui, page),
-            Tab::Library => self.library(ui, page),
-            Tab::Trash => self.trash(ui, page),
-            Tab::History => history(ui, page),
-        }
+        let bottom = top + 32.0;
+        let range = ui.max_rect().x_range();
+        ui.painter().hline(range, bottom + 0.5, egui::Stroke::new(1.0, LINE));
     }
 
     // ----- library -----
 
     fn library(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        // Search and filter.
         ui.horizontal(|ui| {
-            if ui.add(primary(page.tr("New macro"))).clicked() {
-                self.open(page, None, "normal");
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let filter_width = 30.0;
+            let search = egui::TextEdit::singleline(&mut self.search)
+                .hint_text(page.tr("Search macros or games"))
+                .prefix(icon(ui.ctx(), "system-search").tint(MUTED))
+                .desired_width(ui.available_width() - filter_width - 8.0);
+            let response = ui.add(search);
+            if std::mem::take(&mut self.focus_search) {
+                response.request_focus();
             }
-            if ui.button(page.tr("New login")).clicked() {
-                self.open(page, None, "login");
-            }
-        });
-        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(page.tr("Search macros")).desired_width(f32::INFINITY));
-        let needle = self.search.to_lowercase();
-        let mut games: Vec<(String, Vec<Macro>)> = Vec::new();
-        for m in page.m.library.macros() {
-            if !needle.is_empty() && !m.name.to_lowercase().contains(&needle) && !m.game.to_lowercase().contains(&needle) {
-                continue;
-            }
-            let game = if m.game.is_empty() { page.tr("No game") } else { m.game.clone() };
-            match games.iter_mut().find(|(g, _)| *g == game) {
-                Some((_, list)) => list.push(m.clone()),
-                None => games.push((game, vec![m.clone()])),
-            }
-        }
-        games.sort_by_key(|(g, _)| g.to_lowercase());
-        let mut action: Option<(&'static str, String)> = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if games.is_empty() {
-                muted(ui, page.tr("No macros to show."));
-            }
-            for (game, list) in &games {
-                egui::CollapsingHeader::new(RichText::new(format!("{game}  {}", list.len())).strong())
-                    .id_salt(game)
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        for m in list {
-                            ui.horizontal(|ui| {
-                                let mut flags = vec![page.tr(if m.is_login() { "Login" } else { "Normal" })];
-                                if m.auto {
-                                    flags.push(page.tr("first F9"));
-                                }
-                                if !m.shortcut.is_empty() {
-                                    flags.push(m.shortcut.clone());
-                                }
-                                if m.hidden {
-                                    flags.push(page.tr("Hidden"));
-                                }
-                                if !m.enabled {
-                                    flags.push(page.tr("Disabled"));
-                                }
-                                let color = if m.hidden || !m.enabled { MUTED } else { super::TEXT };
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button(page.tr("Duplicate")).clicked() {
-                                        action = Some(("duplicate", m.id.clone()));
-                                    }
-                                    let hide = if m.hidden { "Show" } else { "Hide" };
-                                    if ui.small_button(page.tr(hide)).clicked() {
-                                        action = Some(("hide", m.id.clone()));
-                                    }
-                                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                        if super::row(ui, false, &m.name, &flags.join(" · "), color).on_hover_text(page.tr("Edit")).clicked() {
-                                            action = Some(("edit", m.id.clone()));
-                                        }
-                                    });
-                                });
-                            });
-                        }
-                    });
-            }
-        });
-        if let Some((what, id)) = action {
-            let result = match what {
-                "edit" => {
-                    let m = page.m.library.get(&id).cloned();
-                    if let Some(m) = m {
-                        self.open(page, Some(m), "");
+            let button = egui::Button::image(icon(ui.ctx(), "filter").tint(MUTED));
+            let (response, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                ui.set_min_width(160.0);
+                for (filter, title) in [(Filter::Visible, "Visible macros"), (Filter::All, "Include hidden"), (Filter::Deleted, "Deleted macros")] {
+                    if ui.button(page.tr(title)).clicked() {
+                        self.filter = filter;
+                        self.selected = None;
+                        ui.close();
                     }
-                    Ok(None)
                 }
-                "hide" => page.m.library.hide(&id).map(|_| Some("Saved.")),
-                _ => page.m.library.duplicate(&id).map(|_| Some("Macro duplicated.")),
+            });
+            response.on_hover_text(page.tr("Filter: visible, hidden, or deleted macros"));
+        });
+        // The list title, Import / Export and Add.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let title = match self.filter {
+                Filter::Visible => "Visible macros",
+                Filter::All => "All macros",
+                Filter::Deleted => "Deleted macros",
             };
-            match result {
-                Ok(Some(text)) => {
-                    self.say(text, false);
-                    page.cmd(Command::LibraryChanged);
+            section(ui, page.tr(title));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let add = egui::Button::image(icon(ui.ctx(), "list-add")).with_class(PRIMARY);
+                let (response, _) = egui::containers::menu::MenuButton::from_button(add).ui(ui, |ui| {
+                    ui.set_min_width(150.0);
+                    for (title, kind) in [("Login macro", "login"), ("Normal macro", "normal")] {
+                        if ui.button(page.tr(title)).clicked() {
+                            self.open(page, None, kind);
+                            ui.close();
+                        }
+                    }
+                });
+                response.on_hover_text(page.tr("Add macro"));
+                let more = egui::Button::image(icon(ui.ctx(), "view-more"));
+                let (response, _) = egui::containers::menu::MenuButton::from_button(more).ui(ui, |ui| {
+                    ui.set_min_width(170.0);
+                    for (title, exporting) in [("Import macros…", false), ("Export macros…", true)] {
+                        if ui.button(page.tr(title)).clicked() {
+                            self.files = Some(Files { exporting, path: default_export_path(), overwrite: false });
+                            ui.close();
+                        }
+                    }
+                });
+                response.on_hover_text(page.tr("Import / Export"));
+            });
+        });
+        let deleted = self.filter == Filter::Deleted;
+        let query = self.search.to_lowercase();
+        let source: Vec<Macro> = if deleted { page.m.library.trash().to_vec() } else { page.m.library.macros().to_vec() };
+        let groups: Vec<(&str, &str, Vec<&Macro>)> = gfn_core::library::TYPES
+            .into_iter()
+            .map(|(kind, title)| {
+                let members = source
+                    .iter()
+                    .filter(|m| m.kind == kind && !(self.filter == Filter::Visible && m.hidden))
+                    .filter(|m| query.is_empty() || format!("{} {}", m.name, m.game).to_lowercase().contains(&query))
+                    .collect();
+                (kind, title, members)
+            })
+            .collect();
+        let shown: usize = groups.iter().map(|g| g.2.len()).sum();
+        if self.selected.as_ref().is_some_and(|id| !source.iter().any(|m| &m.id == id)) {
+            self.selected = None;
+        }
+        let selected = self.selected.as_ref().and_then(|id| source.iter().find(|m| &m.id == id)).cloned();
+        // Footer: the selection's actions (.context-bar) above the counts.
+        let footer = 14.0 + if selected.is_some() { 8.0 + 37.0 } else { 0.0 };
+        let list_height = (ui.available_height() - footer - 8.0).max(60.0);
+        let mut activate = None;
+        egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (kind, title, members) in &groups {
+                let id = egui::Id::NULL.with(("studio-group", *kind));
+                let open = group_header(ui, id, &page.tr(title), members.len(), "") || !query.is_empty();
+                if !open {
+                    if members.iter().any(|m| self.selected.as_ref() == Some(&m.id)) {
+                        self.selected = None;
+                    }
+                    continue;
                 }
-                Ok(None) => {}
-                Err(error) => self.say(error.to_string(), true),
+                if members.is_empty() {
+                    group_empty(ui, &page.tr("No macros to show."));
+                }
+                for m in members {
+                    let state = if deleted {
+                        "Deleted"
+                    } else if m.hidden {
+                        "Hidden"
+                    } else if !m.enabled {
+                        "Disabled"
+                    } else {
+                        ""
+                    };
+                    let count = m.steps.len();
+                    let template = if count == 1 { "{count} action" } else { "{count} actions" };
+                    let mut detail = gfn_core::i18n::format(&page.tr(template), &[("count", &count.to_string())]);
+                    if !m.game.is_empty() {
+                        detail = format!("{} · {detail}", m.game);
+                    }
+                    let color = if state.is_empty() { TEXT } else { MUTED };
+                    let is_selected = self.selected.as_ref() == Some(&m.id);
+                    let tip = if state.is_empty() { m.name.clone() } else { format!("{}\n{}", m.name, page.tr(state)) };
+                    let response = super::row(ui, is_selected, &m.name, &detail, color).on_hover_text(tip);
+                    if response.clicked() {
+                        self.selected = Some(m.id.clone());
+                    }
+                    if response.double_clicked() {
+                        activate = Some(m.id.clone());
+                    }
+                }
             }
+        });
+        if let Some(id) = activate {
+            self.selected = Some(id);
+            self.act(page, "edit");
+        }
+        let hidden = page.m.library.macros().iter().filter(|m| m.hidden).count();
+        let deleted_count = page.m.library.trash().len();
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let summary = gfn_core::i18n::format(
+                &page.tr("{shown} shown · {hidden} hidden · {deleted} deleted"),
+                &[("shown", &shown.to_string()), ("hidden", &hidden.to_string()), ("deleted", &deleted_count.to_string())],
+            );
+            ui.label(RichText::new(summary).color(MUTED).size(11.0));
+            if let Some(m) = &selected {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if deleted {
+                        if icon_button(ui, "edit-undo", &page.tr("Restore"), true).clicked() {
+                            self.act(page, "restore");
+                        }
+                        return;
+                    }
+                    let busy = page.m.busy;
+                    if icon_button(ui, "document-edit", &page.tr("Edit"), true).clicked() {
+                        self.act(page, "edit");
+                    }
+                    if icon_button(ui, "edit-copy", &page.tr("Duplicate"), true).clicked() {
+                        self.act(page, "duplicate");
+                    }
+                    let (hide_icon, hide_tip) = if m.hidden { ("view-reveal", "Show macro") } else { ("view-conceal", "Hide macro") };
+                    if icon_button(ui, hide_icon, &page.tr(hide_tip), true).clicked() {
+                        self.act(page, "hide");
+                    }
+                    if icon_button_class(ui, "user-trash", &page.tr("Delete"), true, Some(DANGER_CLASS)).clicked() {
+                        self.act(page, "delete");
+                    }
+                    let run_tip = if runs_now(page, m) { "Run now" } else { "Run on the next F9 in its game" };
+                    if icon_button(ui, "media-playback-start", &page.tr(run_tip), !m.hidden && m.enabled && !busy).clicked() {
+                        self.act(page, "queue");
+                    }
+                });
+                ui.add_space(8.0);
+                rule(ui);
+            }
+        });
+    }
+
+    /// The selection's actions, as macro_manager.act().
+    fn act(&mut self, page: &mut Page, action: &str) {
+        let Some(id) = self.selected.clone() else {
+            self.say("Select a macro first.", false);
+            return;
+        };
+        if self.filter == Filter::Deleted {
+            if action == "restore" {
+                match page.m.library.restore(&id) {
+                    Ok(()) => {
+                        self.selected = None;
+                        self.say("Macro restored with auto login turned off.", false);
+                        page.cmd(Command::LibraryChanged);
+                    }
+                    Err(error) => self.say(error.to_string(), true),
+                }
+            } else {
+                self.say("Deleted macros can be restored. Switch to All macros to edit them.", false);
+            }
+            return;
+        }
+        let Some(m) = page.m.library.get(&id).cloned() else { return };
+        let result = match action {
+            "edit" => {
+                self.open(page, Some(m), "");
+                return;
+            }
+            "duplicate" => match page.m.library.duplicate(&id) {
+                Ok(copy) => {
+                    page.cmd(Command::LibraryChanged);
+                    self.open(page, Some(copy), "");
+                    return;
+                }
+                Err(error) => Err(error),
+            },
+            "hide" => page
+                .m
+                .library
+                .hide(&id)
+                .map(|_| if m.hidden { "Macro is visible again." } else { "Macro hidden from F9 and auto login." }),
+            "delete" => page.m.library.delete(&id).map(|_| "Macro deleted. Restore it from Deleted macros if needed."),
+            "queue" => {
+                if m.hidden || !m.enabled {
+                    self.say("Show and enable this macro before running it.", false);
+                    return;
+                }
+                if runs_now(page, &m) {
+                    page.cmd(Command::Run { id, full: false, account: None });
+                } else {
+                    page.cmd(Command::Queue(id));
+                    page.cmd(Command::Close);
+                }
+                return;
+            }
+            _ => return,
+        };
+        match result {
+            Ok(text) => {
+                self.say(text, false);
+                page.cmd(Command::LibraryChanged);
+            }
+            Err(error) => self.say(error.to_string(), true),
         }
     }
 
-    fn trash(&mut self, ui: &mut egui::Ui, page: &mut Page) {
-        let trash: Vec<Macro> = page.m.library.trash().iter().rev().cloned().collect();
-        let mut restore = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if trash.is_empty() {
-                muted(ui, page.tr("Trash is empty."));
+    /// Import or export the library (choose_file in the GTK app).
+    fn files(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        let Some(files) = self.files.as_mut() else { return };
+        let exporting = files.exporting;
+        ui.label(RichText::new(page.tr(if exporting { "Export library" } else { "Import library" })).font(font(14.0, 600)).color(TEXT));
+        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.label(RichText::new(page.tr("File path")).color(MUTED).size(11.0));
+        let entry = ui.add(egui::TextEdit::singleline(&mut files.path).desired_width(f32::INFINITY));
+        let mut run = entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if exporting {
+            ui.checkbox(&mut files.overwrite, page.tr("Overwrite an existing export file"));
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (name, title) = if exporting { ("document-save-as", "Export") } else { ("document-open", "Import") };
+            if icon_button_class(ui, name, &page.tr(title), true, Some(PRIMARY)).clicked() {
+                run = true;
             }
-            for m in &trash {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{}   {}", m.name, m.game));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button(page.tr("Restore")).clicked() {
-                            restore = Some(m.id.clone());
-                        }
-                    });
-                });
-            }
+            help(ui, &page.tr("Exports include actions and credential references. Accounts and passwords stay in your system keyring."));
         });
-        if let Some(id) = restore {
-            match page.m.library.restore(&id) {
-                Ok(()) => {
-                    self.say("Macro restored.", false);
+        if !run {
+            return;
+        }
+        let raw = files.path.trim().to_string();
+        let path = match raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+            Some(rest) => std::path::PathBuf::from(default_home()).join(rest),
+            None => std::path::PathBuf::from(&raw),
+        };
+        let overwrite = files.overwrite;
+        if !path.is_absolute() {
+            return self.say("Enter an absolute file path or a path beginning with ~/.", true);
+        }
+        if exporting {
+            if path.exists() && !overwrite {
+                return self.say("File exists. Choose another path or enable overwrite.", true);
+            }
+            match page.m.library.export_file(&path) {
+                Ok(()) => self.say("Exported actions without account names. Passwords remain in the keyring.", false),
+                Err(error) => self.say(error.to_string(), true),
+            }
+        } else {
+            match page.m.library.import_file(&path) {
+                Ok(count) => {
+                    self.say(format!("Imported {count} macros with auto login turned off."), false);
                     page.cmd(Command::LibraryChanged);
                 }
                 Err(error) => self.say(error.to_string(), true),
@@ -225,6 +544,21 @@ impl State {
     }
 
     // ----- editor -----
+
+    /// The picker's "Record a macro for this game": a new normal macro, recording armed with
+    /// the default options (quick_record in the GTK app).
+    fn record_new(&mut self, page: &mut Page) {
+        if self.draft.is_some() {
+            self.say("Save or discard the macro you are editing first.", true);
+            return;
+        }
+        self.tab = Tab::Library;
+        self.open(page, None, "normal");
+        if let Some(mut draft) = self.draft.take() {
+            self.quick_record(page, &mut draft);
+            self.draft = Some(draft);
+        }
+    }
 
     /// A new macro for the game the popup was opened over, named so it needs no typing.
     fn new_draft(page: &Page, kind: &str) -> Macro {
@@ -262,377 +596,19 @@ impl State {
                     .unwrap_or(0) as i64;
             }
         let mut account = m.user.clone();
+        self.status.clear();
         if !m.account_key.is_empty() {
             match CredentialStore.get(&m.account_key) {
                 Ok(value) => account = value,
-                Err(_) => self.say("Saved account unavailable. Unlock your keyring or enter a replacement account.", true),
-            }
-        }
-        self.draft = Some(Draft {
-            steps: m.steps.join("\n"),
-            m,
-            is_new,
-            loaded_account: account.clone(),
-            account,
-            password: String::new(),
-            capturing: false,
-            confirm_delete: false,
-            recording: false,
-            record_keyboard: true,
-            record_mouse: true,
-            record_replace: true,
-            record_undo: None,
-        });
-    }
-
-    fn editor(&mut self, ui: &mut egui::Ui, page: &mut Page) {
-        let Some(mut draft) = self.draft.take() else { return };
-        if let Some(result) = page.m.record_result.take() {
-            self.accept_recording(page, &mut draft, result);
-        }
-        if let Some(notice) = page.m.record_notice.take() {
-            draft.recording = true;
-            self.say(notice, true);
-        }
-        if draft.recording {
-            self.record_page(ui, page, &mut draft);
-            self.draft = Some(draft);
-            return;
-        }
-        let mut keep = true;
-        ui.horizontal(|ui| {
-            if ui.button("←").on_hover_text(page.tr("Back")).clicked() {
-                keep = false;
-            }
-            super::heading(ui, page.tr(if draft.is_new { "New macro" } else { "Edit macro" }));
-        });
-        if !draft.capturing && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            keep = false;
-        }
-        if !self.status.is_empty() {
-            ui.label(RichText::new(page.tr(&self.status)).color(if self.error { DANGER } else { MUTED }).size(12.0));
-        }
-        let steps_error = draft.steps.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate().find_map(|(index, line)| {
-            parse_step(line).err().map(|e| format!("{} {}: {e}", page.tr("Action"), index + 1))
-        });
-        let bottom = 44.0;
-        egui::ScrollArea::vertical().max_height((ui.available_height() - bottom).max(80.0)).auto_shrink([false, false]).show(ui, |ui| {
-            section(ui, page.tr("Identity"));
-            field(ui, &page.tr("Macro name"), &mut draft.m.name);
-            ui.horizontal(|ui| {
-                ui.label(page.tr("Macro type"));
-                for (kind, title) in [("normal", "Normal"), ("login", "Login")] {
-                    if ui.selectable_label(draft.m.kind == kind, page.tr(title)).clicked() {
-                        draft.m.kind = kind.into();
-                    }
-                }
-            });
-            ui.label(page.tr("Game"));
-            let options = page.m.library.game_options(&page.m.legacy.profiles);
-            egui::ComboBox::from_id_salt("game")
-                .width(ui.available_width())
-                .selected_text(if draft.m.game.is_empty() { page.tr("Choose a game") } else { draft.m.game.clone() })
-                .show_ui(ui, |ui| {
-                    for (name, pattern_text) in &options {
-                        if ui.selectable_label(draft.m.title_re == *pattern_text, name).clicked() {
-                            draft.m.game = name.clone();
-                            draft.m.title_re = pattern_text.clone();
-                        }
-                    }
-                });
-            field(ui, &page.tr("Window title pattern"), &mut draft.m.title_re);
-            if !draft.m.title_re.is_empty() && !pattern::is_valid(&draft.m.title_re) {
-                ui.label(RichText::new(page.tr("Enter a valid window title pattern.")).color(DANGER).size(12.0));
-            }
-            ui.checkbox(&mut draft.m.enabled, page.tr("Enabled"));
-            if draft.m.is_login() {
-                ui.checkbox(&mut draft.m.auto, page.tr("Run on first F9"));
-            }
-            self.shortcut(ui, page, &mut draft);
-
-            if draft.m.is_login() || draft.steps.lines().any(|l| l.trim() == "id") {
-                section(ui, page.tr("Account and password"));
-                field(ui, &page.tr("Account / email"), &mut draft.account);
-                ui.label(page.tr("New password (optional)"));
-                ui.add(egui::TextEdit::singleline(&mut draft.password).password(true).desired_width(f32::INFINITY));
-            }
-
-            section(ui, page.tr("Playback"));
-            number(ui, &page.tr("Repeats"), &mut draft.m.repeat, 1..=1000);
-            number(ui, &page.tr("Repeat delay · ms"), &mut draft.m.repeat_delay, 0..=600_000);
-            number(ui, &page.tr("Action delay · ms"), &mut draft.m.step_delay, 0..=60_000);
-            if draft.m.is_login() {
-                number(ui, &page.tr("Login action limit"), &mut draft.m.login_limit, 0..=1000);
-            }
-            number(ui, &page.tr("Reference width"), &mut draft.m.ref_width, 1..=16_384);
-            number(ui, &page.tr("Reference height"), &mut draft.m.ref_height, 1..=16_384);
-
-            section(ui, page.tr("Action sequence"));
-            muted(ui, page.tr("One action per line: id, pw, tab, enter, clear, wait:500, click:960,540, key:ctrl+a, text:hello"));
-            ui.add(egui::TextEdit::multiline(&mut draft.steps).code_editor().desired_rows(10).desired_width(f32::INFINITY));
-            if let Some(error) = &steps_error {
-                ui.label(RichText::new(error).color(DANGER).size(12.0));
-            }
-            ui.horizontal(|ui| {
-                if draft.record_undo.is_some()
-                    && ui.button(page.tr("Discard recording")).on_hover_text(page.tr("Discard recording and restore the actions from before it")).clicked()
-                    && let Some((steps, delay, limit)) = draft.record_undo.take()
-                {
-                    draft.steps = steps;
-                    draft.m.step_delay = delay;
-                    draft.m.login_limit = limit;
-                    self.say("Recording discarded. Previous draft actions restored.", false);
-                }
-            });
-            if !draft.is_new {
-                ui.add_space(8.0);
-                if draft.confirm_delete {
-                    ui.horizontal(|ui| {
-                        ui.label(page.tr("Move this macro to the trash?"));
-                        if ui.add(danger(page.tr("Delete"))).clicked() {
-                            match page.m.library.delete(&draft.m.id) {
-                                Ok(()) => {
-                                    self.say("Macro moved to the trash.", false);
-                                    page.cmd(Command::LibraryChanged);
-                                    keep = false;
-                                }
-                                Err(error) => self.say(error.to_string(), true),
-                            }
-                        }
-                        if ui.button(page.tr("Cancel")).clicked() {
-                            draft.confirm_delete = false;
-                        }
-                    });
-                } else if ui.button(RichText::new(page.tr("Delete macro")).color(DANGER)).clicked() {
-                    draft.confirm_delete = true;
+                Err(_) => {
+                    account.clear();
+                    self.say("Saved account unavailable. Unlock your keyring or enter a replacement account.", true);
                 }
             }
-        });
-        ui.horizontal(|ui| {
-            if ui.add_enabled(steps_error.is_none(), primary(page.tr("Save"))).clicked() {
-                match save(page, &mut draft) {
-                    Ok(()) => {
-                        self.say("Macro saved. Hide removes it from the picker and first-F9 auto login.", false);
-                        page.cmd(Command::LibraryChanged);
-                        keep = false;
-                    }
-                    Err(error) => self.say(error.to_string(), true),
-                }
-            }
-            if ui.button(page.tr("Discard")).clicked() {
-                keep = false;
-                self.status.clear();
-            }
-            if ui.button(page.tr("Record actions")).on_hover_text(page.tr("Recording options")).clicked() {
-                draft.recording = true;
-                self.status.clear();
-            }
-            if !draft.is_new && page.m.game.is_some() && ui.button(page.tr("Run")).clicked() {
-                page.cmd(Command::Run { id: draft.m.id.clone(), full: false, account: None });
-            }
-        });
-        if keep {
-            self.draft = Some(draft);
-        } else {
-            if draft.capturing {
-                page.cmd(Command::Capture(None));
-            }
-            page.cmd(Command::AcknowledgeRecording);
         }
+        let games = page.m.library.game_options(&page.m.legacy.profiles);
+        self.draft = Some(Draft::new(m, is_new, account, games));
     }
-
-    /// Recording options and Arm / Cancel; F9 in the game then starts and stops capture.
-    fn record_page(&mut self, ui: &mut egui::Ui, page: &mut Page, draft: &mut Draft) {
-        let armed = page.m.armed();
-        let running = page.m.recording.is_some() && !armed;
-        let mut back = false;
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!running, egui::Button::new("←")).on_hover_text(page.tr("Back")).clicked() {
-                back = true;
-            }
-            super::heading(ui, page.tr("Record actions"));
-        });
-        if !running && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            back = true;
-        }
-        if !self.status.is_empty() {
-            ui.label(RichText::new(page.tr(&self.status)).color(if self.error { DANGER } else { MUTED }).size(12.0));
-        }
-        muted(ui, page.tr(if armed { "Recording armed. Return to your game and press F9." } else { "Esc is recorded. F9 starts/stops recording." }));
-        ui.add_space(6.0);
-        ui.add_enabled_ui(!armed && !running, |ui| {
-            ui.checkbox(&mut draft.record_keyboard, page.tr("Keyboard")).on_hover_text(page.tr("Record keyboard presses, releases and held keys"));
-            ui.checkbox(&mut draft.record_mouse, page.tr("Mouse"))
-                .on_hover_text(page.tr("Record menu clicks, drags and scroll. Locked-camera movement is not supported."));
-            ui.add_space(4.0);
-            ui.label(page.tr("Add recorded actions"));
-            ui.radio_value(&mut draft.record_replace, true, page.tr("Replace current actions"));
-            ui.radio_value(&mut draft.record_replace, false, page.tr("Append to current actions"));
-        });
-        ui.add_space(4.0);
-        ui.add(egui::Label::new(RichText::new(page.tr("Typed keys are captured. Use saved credentials for login.")).color(MUTED).size(12.0)).wrap());
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.horizontal(|ui| {
-                let title = if armed { "Cancel recording" } else { "Arm recording" };
-                if ui.add_enabled(!running, primary(page.tr(title))).clicked() {
-                    if armed {
-                        page.cmd(Command::CancelRecording);
-                    } else {
-                        match arm_request(draft) {
-                            Ok(request) => {
-                                self.status.clear();
-                                page.cmd(Command::ArmRecording(request));
-                            }
-                            Err(error) => self.say(error, true),
-                        }
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut detail = String::new();
-                    for line in [
-                        "Focus your matching game, then F9 starts/stops capture. Leaving the game stops it.",
-                        "Timing is preserved with a 0 ms action delay. Review, then Save; nothing is saved automatically.",
-                        "Use saved account/password actions for credentials. F9/F10/F12 are excluded. VPN, hotspot shortcuts and anti-AFK pause during recording. Limit: 5 minutes / 1,000 actions.",
-                        "Mouse capture supports menus, clicks, drags and scroll, not locked-camera movement.",
-                    ] {
-                        if !detail.is_empty() {
-                            detail.push_str("\n\n");
-                        }
-                        detail.push_str(&page.tr(line));
-                    }
-                    help(ui, &detail);
-                });
-            });
-        });
-        if back {
-            if armed {
-                page.cmd(Command::CancelRecording);
-            }
-            draft.recording = false;
-            self.status.clear();
-        }
-    }
-
-    /// Merge a finished recording into the draft, keeping the previous actions for undo.
-    fn accept_recording(&mut self, page: &Page, draft: &mut Draft, result: RecordResult) {
-        draft.recording = false;
-        let count = result.steps.len();
-        if count > 0 {
-            draft.record_undo = Some((draft.steps.clone(), draft.m.step_delay, draft.m.login_limit));
-            let mut lines: Vec<String> = if result.request.replace {
-                draft.m.login_limit = 0;
-                Vec::new()
-            } else {
-                draft.m.login_limit = result.request.prefix_limit;
-                result.request.prefix.clone()
-            };
-            lines.extend(result.steps);
-            draft.steps = lines.join("\n");
-            draft.m.step_delay = 0;
-        }
-        let source = if count > 0 {
-            "{reason} Added {count} actions to this draft. Review, then Save."
-        } else {
-            "{reason} No actions added; your draft is unchanged."
-        };
-        let text = gfn_core::i18n::format(&page.tr(source), &[("reason", &page.tr(&result.reason)), ("count", &count.to_string())]);
-        self.say(text, false);
-    }
-
-    fn shortcut(&mut self, ui: &mut egui::Ui, page: &mut Page, draft: &mut Draft) {
-        if draft.capturing {
-            let typed = page.m.captured.take().map(Typed::Chord).or_else(|| typed_key(ui));
-            match typed {
-                Some(Typed::Chord(chord)) => {
-                    let label = if chord.0 <= 7 && (0x70..=0x7b).contains(&chord.1) { shortcut_label(chord) } else { String::new() };
-                    match shortcut_error("macro", &label) {
-                        Some(error) => self.say(error, true),
-                        None if page.m.app_shortcuts().contains(&label) => {
-                            self.say("That key is already an app shortcut in Settings. Choose another key.", true)
-                        }
-                        None => {
-                            draft.m.shortcut = label;
-                            draft.capturing = false;
-                            self.status.clear();
-                            page.cmd(Command::Capture(None));
-                        }
-                    }
-                }
-                Some(Typed::Clear) => {
-                    draft.m.shortcut.clear();
-                    draft.capturing = false;
-                    page.cmd(Command::Capture(None));
-                }
-                Some(Typed::Cancel) => {
-                    draft.capturing = false;
-                    page.cmd(Command::Capture(None));
-                }
-                Some(Typed::Other) => self.say("Use F1–F12 with optional Ctrl, Alt or Shift. Esc cancels.", true),
-                None => {}
-            }
-        }
-        ui.horizontal(|ui| {
-            ui.label(page.tr("Shortcut"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !draft.m.shortcut.is_empty() && ui.button("×").on_hover_text(page.tr("Clear shortcut")).clicked() {
-                    draft.m.shortcut.clear();
-                }
-                let label = if draft.capturing {
-                    page.tr("Press a key…")
-                } else if draft.m.shortcut.is_empty() {
-                    page.tr("Not set")
-                } else {
-                    draft.m.shortcut.clone()
-                };
-                if ui.selectable_label(draft.capturing, RichText::new(label).color(ACCENT)).clicked() {
-                    draft.capturing = !draft.capturing;
-                    page.cmd(Command::Capture(draft.capturing.then_some(CaptureOwner::Macro)));
-                }
-            });
-        });
-    }
-}
-
-/// The Python editor's arm_recording checks, then what to record.
-fn arm_request(draft: &Draft) -> Result<RecordRequest, String> {
-    let pattern_text = draft.m.title_re.trim().to_string();
-    if pattern_text.is_empty() || draft.m.game.trim().is_empty() {
-        return Err("Choose a game in Settings before recording.".into());
-    }
-    if !pattern::is_valid(&pattern_text) {
-        return Err("Fix the game title pattern before recording.".into());
-    }
-    if !(draft.record_keyboard || draft.record_mouse) {
-        return Err("Choose keyboard or mouse recording.".into());
-    }
-    let delay = draft.m.step_delay;
-    if !(0..=10_000).contains(&delay) {
-        return Err("Action delay must be between 0 and 10000 ms.".into());
-    }
-    let mut prefix = Vec::new();
-    if !draft.record_replace {
-        for line in draft.steps.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            prefix.push(line.to_string());
-            if delay > 0 {
-                prefix.push(format!("wait:{delay}"));
-            }
-        }
-    }
-    let capacity = gfn_core::recorder::CAPACITY as i64 - prefix.len() as i64;
-    if capacity < 10 {
-        return Err("Not enough space to append. Choose Replace current actions or remove some actions.".into());
-    }
-    Ok(RecordRequest {
-        pattern: pattern_text,
-        width: draft.m.ref_width,
-        height: draft.m.ref_height,
-        keyboard: draft.record_keyboard,
-        mouse: draft.record_mouse,
-        replace: draft.record_replace,
-        capacity: capacity as usize,
-        prefix,
-        prefix_limit: draft.m.login_limit * if delay > 0 { 2 } else { 1 },
-    })
 }
 
 fn default_name(page: &Page, kind: &str, game: &str) -> String {
@@ -653,95 +629,61 @@ fn default_name(page: &Page, kind: &str, game: &str) -> String {
     }
 }
 
-/// The Python editor's save_draft: validate, store new secrets, then put.
-fn save(page: &mut Page, draft: &mut Draft) -> gfn_core::Result<()> {
-    let mut m = draft.m.clone();
-    m.name = m.name.trim().to_string();
-    m.game = m.game.trim().to_string();
-    m.title_re = m.title_re.trim().to_string();
-    m.steps = draft.steps.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
-    m.auto = m.auto && m.is_login();
-    m.source_profile.clear();
-    if !m.is_login() {
-        m.login_limit = 0;
-    }
-    let placeholders = [page.tr("New macro"), page.tr("New login"), "New macro".into(), "New login".into(), String::new()];
-    if !m.game.is_empty() && placeholders.contains(&m.name) {
-        m.name = default_name(page, &m.kind, &m.game);
-    }
-    for (value, title) in [(&m.name, "a macro name"), (&m.game, "a game"), (&m.title_re, "a game window title")] {
-        if value.is_empty() {
-            gfn_core::bail!("Choose or enter {title} in Settings.");
-        }
-    }
-    let account = draft.account.trim().to_string();
-    m.user = account.clone();
-    validate(&m)?;
-    if (m.is_login() || m.steps.iter().any(|s| s == "id")) && account.is_empty() {
-        gfn_core::bail!("Enter an account in Settings → Account and password.");
-    }
-    if let Some(conflict) = page.m.library.shortcut_conflict(&m) {
-        gfn_core::bail!("{conflict}");
-    }
-    if !draft.password.is_empty() {
-        // Never overwrite a shared legacy, imported or duplicated password entry.
-        m.credential_key = Library::store_secret(&CredentialStore, "password", &draft.password)?;
-    }
-    if !account.is_empty() {
-        if m.account_key.is_empty() || account != draft.loaded_account {
-            m.account_key = Library::store_secret(&CredentialStore, "account", &account)?;
-        }
-        m.user.clear();
-    }
-    page.m.library.put(m)?;
-    draft.password.clear();
-    Ok(())
+/// True when the popup was opened over this macro's game, so Run can play it at once.
+fn runs_now(page: &Page, m: &Macro) -> bool {
+    page.m.game.as_ref().is_some_and(|(window, _)| pattern::search(&m.title_re, &window.title))
 }
 
-fn field(ui: &mut egui::Ui, title: &str, value: &mut String) {
-    ui.label(title);
-    ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY));
+fn default_home() -> String {
+    std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default()
 }
 
-fn number(ui: &mut egui::Ui, title: &str, value: &mut i64, range: std::ops::RangeInclusive<i64>) {
-    ui.horizontal(|ui| {
-        ui.label(title);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add(egui::DragValue::new(value).range(range));
-        });
-    });
+fn default_export_path() -> String {
+    std::path::Path::new(&default_home()).join("macro-library.json").to_string_lossy().replace('\\', "/")
 }
 
+/// The last 100 runs, newest first: the name, then when · result · duration.
 fn history(ui: &mut egui::Ui, page: &mut Page) {
-    let entries: Vec<gfn_core::history::Entry> = page.m.history.entries.iter().rev().cloned().collect();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    let entries = page.m.history.entries.clone();
+    let help_height = 20.0;
+    let list_height = (ui.available_height() - help_height - 8.0).max(60.0);
+    egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
         if entries.is_empty() {
-            muted(ui, page.tr("No runs yet."));
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), list_height),
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| muted(ui, page.tr("No runs yet. Results will appear here.")),
+            );
         }
         for entry in entries {
             let color = match entry.status.as_str() {
+                "Failed" => DANGER,
                 "Completed" => SUCCESS,
-                "Cancelled" => MUTED,
-                _ => DANGER,
+                _ => MUTED,
             };
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("●").color(color));
-                ui.label(&entry.name);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    muted(ui, format!("{} · {:.1}s · {}", page.tr(&entry.status), entry.duration, ago(now - entry.at)));
-                });
-            });
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 53.0), egui::Sense::hover());
+            let width = rect.width() - 24.0;
+            let line = |job: egui::text::LayoutJob| {
+                let mut job = job;
+                job.wrap = egui::text::TextWrapping { max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                ui.painter().layout_job(job)
+            };
+            let name = line(egui::text::LayoutJob::simple_singleline(entry.name.clone(), font(13.0, 700), TEXT));
+            let mut meta = egui::text::LayoutJob::default();
+            let format = |color| egui::TextFormat { font_id: font(11.0, 400), color, ..Default::default() };
+            meta.append(&format!("{} · ", super::local_time(entry.at)), 0.0, format(MUTED));
+            meta.append(&page.tr(&entry.status), 0.0, format(color));
+            meta.append(&format!(" · {:.1}s", entry.duration), 0.0, format(MUTED));
+            let meta = line(meta);
+            let top = rect.center().y - (name.size().y + meta.size().y) / 2.0;
+            let name_height = name.size().y;
+            ui.painter().galley(egui::pos2(rect.left() + 12.0, top), name, TEXT);
+            ui.painter().galley(egui::pos2(rect.left() + 12.0, top + name_height), meta, MUTED);
+            response.on_hover_text(&entry.name);
         }
     });
-}
-
-fn ago(seconds: f64) -> String {
-    let seconds = seconds.max(0.0) as u64;
-    match seconds {
-        0..60 => format!("{seconds}s"),
-        60..3600 => format!("{}m", seconds / 60),
-        3600..86_400 => format!("{}h", seconds / 3600),
-        _ => format!("{}d", seconds / 86_400),
-    }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
+        help(ui, &page.tr("Last 100 runs. Accounts and passwords are never logged."));
+    });
 }

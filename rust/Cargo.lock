@@ -919,6 +919,7 @@ name = "gfn-flow"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "egui",
  "embed-resource",
  "gfn-core",
  "gfn-windows",

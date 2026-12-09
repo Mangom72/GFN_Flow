@@ -57,6 +57,8 @@ pub enum Command {
     RestartGfn,
     CancelPending,
     Queue(String),
+    /// Hide, then capture the pointer position on F9 in the matching game.
+    CapturePoint(RecordRequest),
     Capture(Option<CaptureOwner>),
     SetShortcuts(BTreeMap<String, String>),
     LibraryChanged,
@@ -520,14 +522,27 @@ impl Controller {
             Command::Afk => self.afk_action(),
             Command::RestartGfn => self.launch_utility(|| restart::restart_gfn().map(|_| "GeForce NOW restarted.".into())),
             Command::CancelPending => {
+                self.cancel_recording();
                 let mut m = self.lock();
                 m.pending = None;
+                m.point_capture = None;
                 m.message = "Queued action cancelled.".into();
                 drop(m);
                 self.changed();
             }
+            Command::CapturePoint(request) => {
+                {
+                    let mut m = self.lock();
+                    m.pending = None;
+                    m.point_capture = Some(request);
+                    m.message = "Move your pointer to the desired position in the matching game and press F9. No click will be sent.".into();
+                }
+                self.hide();
+                self.changed();
+            }
             Command::Queue(id) => {
                 let mut m = self.lock();
+                m.point_capture = None;
                 m.pending = Some(id);
                 m.message = "Queued. Focus the matching game and press F9 to run it.".into();
                 drop(m);
@@ -853,6 +868,22 @@ impl Controller {
                             m.record_notice = Some("Focus the matching game and press F9 to start recording.".into());
                         }
                         Next::Studio
+                    }
+                } else if let (true, Some(request), false) = (auto, m.point_capture.clone(), visual_active) {
+                    let point = request
+                        .matches(&active)
+                        .then(|| cursor_position().ok().and_then(|c| recorder::reference_point(&active, request.width, request.height, c)))
+                        .flatten();
+                    match point {
+                        Some(point) => {
+                            m.point_capture = None;
+                            m.captured_point = Some(point);
+                            Next::Studio
+                        }
+                        None => {
+                            m.message = "Focus the matching game with the pointer at your target, then press F9 to capture.".into();
+                            Next::Show
+                        }
                     }
                 } else if auto && m.pending.is_some() && !visual_active {
                     let id = m.pending.clone().unwrap_or_default();

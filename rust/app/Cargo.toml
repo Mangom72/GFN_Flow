@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "links", "x11", "wayland"] }
+egui = { version = "0.38.0", default-features = false, features = ["experimental"] }
 gfn-core = { path = "../core" }
 raw-window-handle = "0.6"
 serde.workspace = true

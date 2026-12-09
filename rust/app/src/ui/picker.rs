@@ -1,8 +1,13 @@
-//! The F9 picker: the detected game's macros, Run, and the VPN / anti-AFK tools.
+//! The F9 picker: the detected game's macros, Run, and the VPN / anti-AFK tools, laid out as
+//! the GTK picker was (auto_macro.py render()).
 
 use eframe::egui::{self, RichText};
+use egui::class::HasClasses as _;
 
-use super::{ACCENT, DANGER, MUTED, Page, danger, heading, help, muted, primary, status};
+use super::{
+    DANGER_CLASS, INFO, LINE, PRIMARY, Page, SURFACE, TEXT, TOOL_ACTIVE, font, group_empty, group_header, heading, icon,
+    icon_button, icon_button_class, labeled, muted, rule,
+};
 use crate::controller::Command;
 use crate::model::View;
 
@@ -12,6 +17,8 @@ pub struct State {
     confirm_restart: bool,
     /// The pointer is over the VPN button: one latency check per hover.
     latency_hover: bool,
+    /// The status popover pinned by clicking the (i) button.
+    status_pinned: bool,
 }
 
 struct Row {
@@ -22,45 +29,130 @@ struct Row {
     full_login: bool,
 }
 
+const SHORTCUTS: &str = "F9 · open / stop\nF10 · VPN on / off\n↑ ↓ · select   Enter · run   Esc · back\nTab · next control   Ctrl+L · Library\nGuide · open   D-pad · navigate   A · select   B · back\nLB / RB · previous / next control\nF9 behavior can be changed in Settings.";
+
 impl State {
     pub fn ui(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         if page.m.login_choice.is_some() {
             self.login_choice(ui, page);
             return;
         }
-        if self.confirm_restart {
-            self.restart_confirmation(ui, page);
-            return;
-        }
         let game = page.m.game.clone();
         let rows = self.rows(page);
-        // Header.
+        self.header(ui, page);
+        if game.is_none() {
+            ui.label(RichText::new(page.tr("No active game")).font(font(14.0, 600)).color(TEXT));
+        }
+        super::status(ui, page);
+        // Keyboard: arrows select, Enter runs, Esc closes; the restart card takes them while open.
+        if !self.confirm_restart {
+            self.keyboard(ui, page, &rows);
+        }
+        let selected = self.selected.as_ref().and_then(|id| rows.iter().find(|r| &r.id == id));
+        // Footer heights: each bar is a 1 px rule, 8 px padding and a 28 px row, 8 px apart.
+        let bar = 1.0 + 8.0 + 28.0;
+        let footer = bar + if selected.is_some() { bar + 8.0 } else { 0.0 };
+        let list_height = (ui.available_height() - footer - 8.0).max(60.0);
+        egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (index, (kind, title)) in gfn_core::library::TYPES.into_iter().enumerate() {
+                if index > 0 {
+                    ui.add_space(10.0);
+                }
+                let members: Vec<&Row> = rows.iter().filter(|r| r.login == (kind == "login")).collect();
+                let id = egui::Id::NULL.with(("picker-group", kind));
+                let tip = page.tr(&format!("Collapse or expand {}", title.to_lowercase()));
+                let open = group_header(ui, id, &page.tr(title), members.len(), &tip);
+                if !open {
+                    if members.iter().any(|r| self.selected.as_ref() == Some(&r.id)) {
+                        self.selected = None;
+                    }
+                    continue;
+                }
+                ui.add_space(2.0);
+                if members.is_empty() {
+                    group_empty(ui, &page.tr("No macros to show."));
+                }
+                for row in members {
+                    let is_selected = self.selected.as_ref() == Some(&row.id);
+                    let response = super::row(ui, is_selected, &row.name, &row.detail, TEXT).on_hover_text(&row.name);
+                    if response.clicked() {
+                        self.selected = Some(row.id.clone());
+                    }
+                    if response.double_clicked() && game.is_some() && !page.m.busy {
+                        page.cmd(Command::Run { id: row.id.clone(), full: false, account: None });
+                    }
+                }
+            }
+            if game.is_some() {
+                // Shortest path to a new macro: a draft for this game, recording armed.
+                ui.add_space(8.0);
+                let button = labeled(ui.ctx(), "media-record", page.tr("Record a macro for this game"));
+                if ui.add_enabled(!page.m.busy, button).clicked() {
+                    page.m.record_new = true;
+                    page.cmd(Command::Show(View::Studio));
+                }
+            }
+        });
+        // Footer: the selection's actions, then the tools.
+        let selected = self.selected.as_ref().and_then(|id| rows.iter().find(|r| &r.id == id));
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            self.tools(ui, page);
+            ui.add_space(8.0);
+            rule(ui);
+            if let Some(row) = selected {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let enabled = game.is_some() && !page.m.busy;
+                    if ui.add_enabled(enabled, primary_icon(ui.ctx(), "media-playback-start", page.tr("Run"))).clicked() {
+                        page.cmd(Command::Run { id: row.id.clone(), full: false, account: None });
+                    }
+                    if row.full_login && ui.add_enabled(enabled, labeled(ui.ctx(), "media-skip-forward", page.tr("Full login"))).clicked() {
+                        page.cmd(Command::Run { id: row.id.clone(), full: true, account: None });
+                    }
+                    if game.is_none() && ui.add_enabled(!page.m.busy, labeled(ui.ctx(), "media-playback-start", page.tr("Run on next F9"))).clicked() {
+                        page.cmd(Command::Queue(row.id.clone()));
+                    }
+                });
+                ui.add_space(8.0);
+                rule(ui);
+            }
+        });
+        if self.confirm_restart {
+            self.restart_confirmation(ui, page);
+        }
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
             let title = match page.m.game_title() {
                 Some(name) => gfn_core::i18n::format(&page.tr("{game} macros"), &[("game", &name)]),
                 None => page.tr("GFN macros"),
             };
-            ui.add(egui::Label::new(RichText::new(title).size(16.0).strong()).truncate());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("×").on_hover_text(page.tr("Close")).clicked() {
+                if icon_button(ui, "window-close", &page.tr("Close"), true).clicked() {
                     page.cmd(Command::Close);
                 }
-                if ui.button(page.tr("Settings")).clicked() {
+                if icon_button(ui, "emblem-system", &page.tr("Settings"), true).clicked() {
                     page.cmd(Command::Show(View::Settings));
                 }
-                if ui.add_enabled(!page.m.busy, egui::Button::new(page.tr("Macro Studio"))).on_hover_text(page.tr("Manage macros")).clicked() {
+                if icon_button(ui, "view-grid", &page.tr("Manage macros"), !page.m.busy).clicked() {
                     page.cmd(Command::Show(View::Studio));
                 }
-                if page.m.pending.is_some() && ui.button(page.tr("Stop")).clicked() {
+                if page.m.pending.is_some() && icon_button(ui, "media-playback-stop", &page.tr("Stop"), true).clicked() {
                     page.cmd(Command::CancelPending);
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    heading(ui, title.clone()).on_hover_text(&title);
+                });
             });
         });
-        if game.is_none() {
-            ui.label(RichText::new(page.tr("No active game")).color(MUTED));
-        }
-        status(ui, page);
-        // Keyboard: arrows select, Enter runs, Esc closes.
+    }
+
+    fn keyboard(&mut self, ui: &mut egui::Ui, page: &mut Page, rows: &[Row]) {
         let (up, down, enter, escape) = ui.input(|i| {
             (
                 i.key_pressed(egui::Key::ArrowUp),
@@ -69,10 +161,15 @@ impl State {
                 i.key_pressed(egui::Key::Escape),
             )
         });
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::L)) && !page.m.busy {
+            page.cmd(Command::Show(View::Studio));
+        }
+        // A focused control (Tab / controller) takes Enter and the arrows itself.
+        let focused = ui.memory(|m| m.focused().is_some());
         if escape {
             page.cmd(Command::Close);
         }
-        if up || down {
+        if (up || down) && !focused {
             let index = self.selected.as_ref().and_then(|id| rows.iter().position(|r| &r.id == id));
             let next = match (index, down) {
                 (None, _) => 0,
@@ -81,54 +178,11 @@ impl State {
             };
             self.selected = rows.get(next).map(|r| r.id.clone());
         }
-        if enter && game.is_some() && !page.m.busy
-            && let Some(id) = &self.selected {
-                page.cmd(Command::Run { id: id.clone(), full: false, account: None });
-            }
-        let footer_height = if self.selected.is_some() { 84.0 } else { 44.0 };
-        let list_height = (ui.available_height() - footer_height).max(60.0);
-        egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
-            for (kind, title) in gfn_core::library::TYPES {
-                let members: Vec<&Row> = rows.iter().filter(|r| r.login == (kind == "login")).collect();
-                let header = format!("{}  {}", page.tr(title), members.len());
-                egui::CollapsingHeader::new(RichText::new(header).color(MUTED).size(12.0).strong())
-                    .id_salt(kind)
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        if members.is_empty() {
-                            muted(ui, page.tr("No macros to show."));
-                        }
-                        for row in members {
-                            let selected = self.selected.as_ref() == Some(&row.id);
-                            let response = super::row(ui, selected, &row.name, &row.detail, super::TEXT).on_hover_text(&row.name);
-                            if response.clicked() {
-                                self.selected = Some(row.id.clone());
-                            }
-                            if response.double_clicked() && game.is_some() && !page.m.busy {
-                                page.cmd(Command::Run { id: row.id.clone(), full: false, account: None });
-                            }
-                        }
-                    });
-            }
-        });
-        // Footer: the selection's actions, then the tools.
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            self.tools(ui, page);
-            if let Some(row) = self.selected.as_ref().and_then(|id| rows.iter().find(|r| &r.id == id)) {
-                ui.horizontal(|ui| {
-                    let enabled = game.is_some() && !page.m.busy;
-                    if ui.add_enabled(enabled, primary(page.tr("Run"))).clicked() {
-                        page.cmd(Command::Run { id: row.id.clone(), full: false, account: None });
-                    }
-                    if row.full_login && ui.add_enabled(enabled, egui::Button::new(page.tr("Full login"))).clicked() {
-                        page.cmd(Command::Run { id: row.id.clone(), full: true, account: None });
-                    }
-                    if game.is_none() && ui.add_enabled(!page.m.busy, egui::Button::new(page.tr("Run on next F9"))).clicked() {
-                        page.cmd(Command::Queue(row.id.clone()));
-                    }
-                });
-            }
-        });
+        if enter && !focused && page.m.game.is_some() && !page.m.busy
+            && let Some(id) = &self.selected
+        {
+            page.cmd(Command::Run { id: id.clone(), full: false, account: None });
+        }
     }
 
     fn rows(&mut self, page: &Page) -> Vec<Row> {
@@ -140,13 +194,12 @@ impl State {
         let rows: Vec<Row> = macros
             .into_iter()
             .map(|m| {
-                let steps = gfn_core::i18n::format(&page.tr("{count} actions"), &[("count", &m.steps.len().to_string())]);
-                let mut detail = steps;
+                // The header already names the detected game; without one, rows add their game.
+                let count = m.steps.len();
+                let template = if count == 1 { "{count} action" } else { "{count} actions" };
+                let mut detail = gfn_core::i18n::format(&page.tr(template), &[("count", &count.to_string())]);
                 if page.m.game.is_none() && !m.game.is_empty() {
                     detail = format!("{} · {detail}", m.game);
-                }
-                if !m.shortcut.is_empty() {
-                    detail = format!("{detail} · {}", m.shortcut);
                 }
                 Row {
                     id: m.id.clone(),
@@ -158,9 +211,8 @@ impl State {
             })
             .collect();
         // Login rows first, in the order the sections show them.
-        let mut ordered: Vec<Row> = Vec::with_capacity(rows.len());
         let (login, normal): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| r.login);
-        ordered.extend(login);
+        let mut ordered = login;
         ordered.extend(normal);
         if self.selected.as_ref().is_some_and(|id| !ordered.iter().any(|r| &r.id == id)) {
             self.selected = None;
@@ -170,42 +222,51 @@ impl State {
 
     fn tools(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             let busy = page.m.busy;
             let vpn = page.m.vpn;
             let vpn_title = match vpn {
                 Some(true) => "Disconnect VPN",
                 Some(false) => "Connect VPN",
-                None => "VPN status unavailable. Waiting for a fresh status check.",
+                None => "Checking VPN status…",
             };
             let key = page.m.shortcut_name("vpn");
-            let tip = if key.is_empty() || vpn.is_none() { page.tr(vpn_title) } else { format!("{} · {key}", page.tr(vpn_title)) };
-            let text = RichText::new("VPN").color(if vpn == Some(true) { ACCENT } else { super::TEXT });
+            let tip = match vpn {
+                None => page.tr("VPN status unavailable. Waiting for a fresh status check."),
+                Some(_) if key.is_empty() => page.tr(vpn_title),
+                Some(_) => format!("{} · {key}", page.tr(vpn_title)),
+            };
             let latency = match page.m.vpn_panel.latency {
                 None => page.tr("Checking GFN latency…"),
                 Some(Some(ms)) => gfn_core::i18n::format(&page.tr("GFN latency: {latency} ms"), &[("latency", &format!("{ms}"))]),
                 Some(None) => page.tr("GFN latency unavailable"),
             };
-            let tip = format!("{tip}
-{latency}");
-            let response = ui.add_enabled(vpn.is_some() && !busy, egui::Button::new(text));
+            let tip = format!("{tip}\n{latency}");
+            let class = (vpn == Some(true)).then_some(TOOL_ACTIVE);
+            let response = icon_button_class(ui, "network-vpn", "", vpn.is_some() && !busy, class);
             let hovered = response.contains_pointer();
             if hovered && !self.latency_hover {
                 page.cmd(Command::VpnLatency);
             }
             self.latency_hover = hovered;
-            let response = response.on_hover_text(&tip).on_disabled_hover_text(&tip);
-            if response.clicked() {
+            if response.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
                 page.cmd(Command::Vpn);
             }
-            let afk = page.m.afk == Some(true);
-            let afk_title = if afk { "Disable anti-AFK" } else { "Enable anti-AFK" };
-            let text = RichText::new(page.tr("Anti-AFK")).color(if afk { ACCENT } else { super::TEXT });
-            let can = !busy && (page.m.game.is_some() || afk);
-            if ui.add_enabled(can, egui::Button::new(text)).on_hover_text(page.tr(afk_title)).clicked() {
+            let afk = page.m.afk;
+            let afk_title = match afk {
+                Some(true) => "Disable anti-AFK",
+                Some(false) => "Enable anti-AFK",
+                None => "Anti-AFK status unavailable",
+            };
+            let can = afk.is_some() && !busy && (page.m.game.is_some() || afk == Some(true));
+            let class = (afk == Some(true)).then_some(TOOL_ACTIVE);
+            if icon_button_class(ui, "input-mouse", &page.tr(afk_title), can, class).clicked() {
                 page.cmd(Command::Afk);
             }
             let calibratable = page.m.game.as_ref().is_some_and(|g| gfn_core::profiles::detect_profile(&page.m.legacy.profiles, &g.0.title).is_some());
-            ui.menu_button("⋯", |ui| {
+            let more = egui::Button::image(icon(ui.ctx(), "view-more"));
+            let (response, _) = egui::containers::menu::MenuButton::from_button(more).ui(ui, |ui| {
+                ui.set_min_width(180.0);
                 if ui
                     .add_enabled(calibratable && !busy, egui::Button::new(page.tr("Calibrate login")))
                     .on_hover_text(page.tr("Re-record the click positions of this game's login. Needs the game open."))
@@ -218,17 +279,30 @@ impl State {
                     self.confirm_restart = true;
                     ui.close();
                 }
-            })
-            .response
-            .on_hover_text(page.tr("More tools"));
+            });
+            response.on_hover_text(page.tr("More tools"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut detail = page.tr(&page.m.message);
-                detail.push_str("\n\n");
-                detail.push_str(&page.tr(
-                    "F9 · open / stop\nF10 · VPN on / off\n↑ ↓ · select   Enter · run   Esc · back\nF9 behavior can be changed in Settings.",
-                ));
-                let mark = RichText::new(if page.m.warning() { "(!)" } else { "(?)" }).color(if page.m.warning() { DANGER } else { MUTED });
-                ui.add(egui::Label::new(mark).sense(egui::Sense::hover())).on_hover_text(detail);
+                let warning = page.m.warning();
+                let detail = format!("{}\n\n{}", page.tr(&page.m.message), page.tr(SHORTCUTS));
+                let name = if warning { "dialog-warning" } else { "dialog-information" };
+                let class = if warning { DANGER_CLASS } else { INFO };
+                let tip = format!("{}\n{}", page.tr(&page.m.message), page.tr("Status and shortcuts"));
+                let response = icon_button_class(ui, name, tip.trim(), true, Some(class));
+                if response.clicked() {
+                    self.status_pinned = !self.status_pinned;
+                }
+                if self.status_pinned {
+                    let popup = egui::Popup::from_response(&response).open(true).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                    let shown = popup.show(|ui| {
+                        egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                            ui.set_max_width(320.0);
+                            muted(ui, detail.trim());
+                        });
+                    });
+                    if shown.is_none() || ui.input(|i| i.pointer.any_click()) && !response.clicked() && !response.contains_pointer() {
+                        self.status_pinned = false;
+                    }
+                }
             });
         });
     }
@@ -251,24 +325,49 @@ impl State {
         }
     }
 
+    /// The confirmation card over a dark shade (.confirmation-shade / .confirmation-card).
     fn restart_confirmation(&mut self, ui: &mut egui::Ui, page: &mut Page) {
-        heading(ui, page.tr("Force restart GeForce NOW?"));
-        ui.add(
-            egui::Label::new(page.tr(
-                "This connects the selected VPN, closes your GFN session and relaunches the app. Unsaved game progress may be lost.",
-            ))
-            .wrap(),
-        );
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button(page.tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.confirm_restart = false;
-            }
-            if ui.add(danger(page.tr("Force restart"))).clicked() {
-                self.confirm_restart = false;
-                page.cmd(Command::RestartGfn);
-            }
-        });
-        let _ = help;
+        let width = (ui.ctx().content_rect().width() - 64.0).min(320.0);
+        let frame = egui::Frame::new()
+            .fill(SURFACE)
+            .stroke(egui::Stroke::new(1.0, LINE))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::same(14));
+        let modal = egui::Modal::new(egui::Id::NULL.with("restart-confirmation"))
+            .frame(frame)
+            .backdrop_color(egui::Color32::from_black_alpha(178))
+            .show(ui.ctx(), |ui| {
+                ui.set_width(width - 30.0);
+                ui.spacing_mut().item_spacing.y = 12.0;
+                super::section(ui, page.tr("Force restart GeForce NOW?"));
+                muted(
+                    ui,
+                    page.tr("This connects the selected VPN, closes your GFN session and relaunches the app. Unsaved game progress may be lost."),
+                );
+                let mut confirmed = false;
+                let mut cancelled = false;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if ui.add(egui::Button::new(page.tr("Force restart")).with_class(DANGER_CLASS)).clicked() {
+                        confirmed = true;
+                    }
+                    if ui.button(page.tr("Cancel")).clicked() {
+                        cancelled = true;
+                    }
+                });
+                (confirmed, cancelled)
+            });
+        let (confirmed, cancelled) = modal.inner;
+        if confirmed {
+            self.confirm_restart = false;
+            page.cmd(Command::RestartGfn);
+        } else if cancelled || modal.should_close() {
+            self.confirm_restart = false;
+        }
     }
+}
+
+/// The primary button with its icon (Run).
+fn primary_icon(ctx: &egui::Context, name: &str, text: String) -> egui::Button<'static> {
+    egui::Button::image_and_text(icon(ctx, name), text).with_class(PRIMARY)
 }
