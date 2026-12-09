@@ -4,6 +4,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 mod control;
+mod crash;
 mod controller;
 mod model;
 mod popup;
@@ -37,6 +38,7 @@ fn fail(text: &str) -> ! {
 }
 
 fn main() {
+    crash::install();
     let action = std::env::args().nth(1).unwrap_or_else(|| "daemon".into());
     let action = action.trim_start_matches("--").to_string();
     if action.starts_with("click:") || action.starts_with("wheel:") || (cfg!(debug_assertions) && (action.starts_with("front:") || action.starts_with("text:") || action.starts_with("key:"))) {

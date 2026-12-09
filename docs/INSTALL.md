@@ -29,6 +29,18 @@
 
 Windows 로그인 시 실행하려면 설치 명령에 `-StartOnSignIn`을 붙입니다. 설치 직후 스튜디오를 열려면 `-Launch`를 사용합니다.
 
+### 네이티브 빌드 (미리 보기)
+
+`rust` 폴더의 네이티브 빌드는 MSYS2 없이 실행 파일 하나로 동작하며, Python 앱과 같은 매크로·설정 파일을 씁니다. 빌드에는 Rust(windows-gnu)와 MinGW-w64가 필요합니다([`rust/cargo.ps1`](../rust/cargo.ps1) 참고).
+
+```powershell
+.\rust\Install-Rust.ps1           # 빌드 후 Python 앱 옆에 설치만 합니다
+.\rust\Install-Rust.ps1 -Switch   # 시작 메뉴·로그인 바로 가기를 네이티브 빌드로 바꿉니다
+.\Install-Windows.ps1              # Python 앱으로 되돌립니다
+```
+
+앱이 비정상 종료되면 `%LOCALAPPDATA%\MacroStudioNative\crash.log`에 원인이 기록됩니다.
+
 ## Linux (Hyprland)
 
 Python 3, GTK 3, Cairo를 지원하는 PyGObject, GtkLayerShell 0.1 typelib, Adwaita 아이콘, Pillow와 NumPy가 필요합니다. 매크로 재생은 `ydotool`과 해당 데몬을 사용합니다. 계정 저장에는 `secret-tool`과 Secret Service가, 입력 녹화에는 Python `libevdev`와 입력 장치 읽기 권한이 필요합니다.
