@@ -25,7 +25,9 @@ pub const F9_SCOPES: [(&str, &str); 4] = [
     ("focused", "When GeForce NOW is focused"),
     ("game", "When a GFN game is running"),
 ];
-const BOOLEAN_KEYS: [&str; 5] = ["animations", "first_f9", "reopen_after_macro", "afk_background", "afk_compact"];
+/// background_input is the Rust build's own (Python leaves it out of settings.json on saving).
+const BOOLEAN_KEYS: [&str; 6] =
+    ["animations", "first_f9", "reopen_after_macro", "afk_background", "afk_compact", "background_input"];
 
 /// A shortcut as (modifier mask, virtual key): Alt=1, Ctrl=2, Shift=4; F1 = 0x70.
 pub type Chord = (u32, u32);
@@ -104,7 +106,7 @@ fn defaults() -> Map<String, Value> {
     let Value::Object(map) = json!({
         "language": "en", "animations": true, "size": "standard", "f9_scope": "always",
         "first_f9": true, "reopen_after_macro": true, "afk_background": true, "afk_scope": "always",
-        "afk_compact": false, "shortcuts": default_shortcuts(),
+        "afk_compact": false, "background_input": false, "shortcuts": default_shortcuts(),
     }) else {
         unreachable!()
     };

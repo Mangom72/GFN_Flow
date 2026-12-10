@@ -3,6 +3,7 @@
 // HWND and HANDLE are opaque handles here, never dereferenced as pointers.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+pub mod background;
 pub mod capture;
 pub mod credentials;
 pub mod desktops;

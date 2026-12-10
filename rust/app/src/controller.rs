@@ -18,7 +18,7 @@ use gfn_core::image::RgbImage;
 use gfn_core::library::{Library, Macro, atomic_write};
 use gfn_core::profiles::{self, LegacyProfiles, Profile, detect_profile};
 use gfn_core::recorder::{self, Hint};
-use gfn_core::runner::{Cancel, Progress, Runner};
+use gfn_core::runner::{Cancel, Device, Progress, Runner};
 use gfn_core::schedule;
 use gfn_core::settings::{Chord, shortcut_chord};
 use gfn_core::vision::{self, Detection};
@@ -28,6 +28,7 @@ use gfn_windows::credentials::{CredentialStore, legacy_account};
 use gfn_windows::gamepad::Gamepads;
 use gfn_windows::hotkeys::{CALIBRATION_CHORD, HotkeyEvent, Hotkeys};
 use gfn_windows::hud::{Dot, Hud, HudContent};
+use gfn_windows::background::BackgroundDevice;
 use gfn_windows::input::{WinDevice, cursor_position};
 use gfn_windows::recording::InputDevices;
 use gfn_windows::tray::{MenuItem, Tray, TrayEvent};
@@ -1540,6 +1541,26 @@ impl Controller {
         Ok(active)
     }
 
+    /// Background input: the game's own window, whether or not it is in front.
+    fn verify_background(profiles: &[Profile], game: Option<&Game>) -> Result<Window> {
+        let Some(game) = game else { return Err(Error::msg("No game selected.")) };
+        let Some(hwnd) = gfn_windows::window::hwnd_of(&game.0.address) else {
+            return Err(Error::msg("The GFN window closed, so input stopped."));
+        };
+        let window = gfn_windows::window::as_window(hwnd);
+        let detected = detect_profile(profiles, &window.title);
+        if session_key(&window, detected) != session_key(&game.0, game.1.as_ref()) {
+            return Err(Error::msg("The game in the GFN window changed. No input was sent."));
+        }
+        if !gfn_core::detection::gfn_app_class(&window.window_class) {
+            return Err(Error::msg("Selected window is no longer a GFN game."));
+        }
+        if gfn_windows::window::is_minimized(hwnd) {
+            return Err(Error::msg("The GFN window is minimized, so input stopped. Background input needs it open."));
+        }
+        Ok(window)
+    }
+
     /// Plays a normal macro whose daily time has come, once its game is open, the popup closed
     /// and the mouse and keyboard idle for a few seconds; checked once a minute (schedule.rs).
     fn run_schedules(&mut self) {
@@ -1571,7 +1592,9 @@ impl Controller {
             return;
         }
         // Not while someone is typing or moving the mouse; checked again on the next scan.
-        if gfn_windows::window::input_idle_ms() < 5000 {
+        // Background input leaves the mouse and focus alone, so it need not wait.
+        let background = self.lock().settings.bool("background_input");
+        if !background && gfn_windows::window::input_idle_ms() < 5000 {
             return;
         }
         self.schedule_minute = Some(now);
@@ -1583,10 +1606,12 @@ impl Controller {
             if gfn_windows::window::is_minimized(hwnd) {
                 gfn_windows::window::restore(hwnd);
             }
-            if !gfn_windows::window::bring_to_front(hwnd) {
-                continue;
+            if !background {
+                if !gfn_windows::window::bring_to_front(hwnd) {
+                    continue;
+                }
+                std::thread::sleep(Duration::from_millis(300));
             }
-            std::thread::sleep(Duration::from_millis(300));
             let existing: Vec<&str> = ids.iter().map(String::as_str).collect();
             if let Err(error) = self.schedule_runs.mark(&mac.id, today, &existing) {
                 eprintln!("Scheduled runs not saved: {error}");
@@ -1670,9 +1695,12 @@ impl Controller {
             let reopen = !mac.is_login() && m.settings.bool("reopen_after_macro");
             let type_delay = m.legacy.setting("TypeDelay", 20);
             let step_delay = m.legacy.setting("StepDelay", 15);
-            (mac, game, m.profiles.clone(), profile, reopen, type_delay, step_delay)
+            let background = m.settings.bool("background_input");
+            (mac, game, m.profiles.clone(), profile, reopen, type_delay, step_delay, background)
         };
-        let (mac, game, profiles, profile, reopen, type_delay, step_delay) = prepared;
+        let (mac, game, profiles, profile, reopen, type_delay, step_delay, background) = prepared;
+        let target = if background { game.as_ref().and_then(|g| gfn_windows::window::hwnd_of(&g.0.address)) } else { None };
+        let target = target.map(|hwnd| hwnd as usize);
         if let Some(hotkeys) = &self.hotkeys {
             hotkeys.shared.macro_blocked.store(true, std::sync::atomic::Ordering::SeqCst);
         }
@@ -1685,18 +1713,28 @@ impl Controller {
         self.cancel = Some(cancel.clone());
         let events = self.events.clone();
         let spawned = std::thread::Builder::new().name("gfn-playback".into()).spawn(move || {
-            let device = WinDevice;
+            let device: Box<dyn Device> = match target {
+                Some(hwnd) => Box::new(BackgroundDevice::new(hwnd as _)),
+                None => Box::new(WinDevice),
+            };
+            let verify = || {
+                if target.is_some() {
+                    Self::verify_background(&profiles, game.as_ref())
+                } else {
+                    Self::verify_target(&profiles, game.as_ref())
+                }
+            };
             let progress_events = events.clone();
             let mut runner = Runner::new(
-                &device,
-                || Self::verify_target(&profiles, game.as_ref()),
+                &*device,
+                verify,
                 move |progress| {
                     let _ = progress_events.send(Event::Progress(progress));
                 },
                 cancel,
             );
             let result = (|| {
-                let active = Self::verify_target(&profiles, game.as_ref())?;
+                let active = verify()?;
                 if !pattern_matches(&mac.title_re, &active.title) {
                     return Err(Error::msg("This macro does not match the focused game."));
                 }

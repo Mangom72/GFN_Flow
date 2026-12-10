@@ -727,5 +727,11 @@
   "Exported actions without account names. Passwords remain in the keyring.": "계정 이름을 뺀 동작을 내보냈습니다. 비밀번호는 키링에 그대로 있습니다.",
   "File exists. Choose another path or enable overwrite.": "파일이 이미 있습니다. 다른 경로를 고르거나 덮어쓰기를 켜십시오.",
   "Enter an absolute file path or a path beginning with ~/.": "전체 파일 경로나 ~/로 시작하는 경로를 입력하십시오.",
-  "Choose a separate export file; do not overwrite the active library.": "사용 중인 라이브러리가 아닌 별도의 내보내기 파일을 고르십시오."
+  "Choose a separate export file; do not overwrite the active library.": "사용 중인 라이브러리가 아닌 별도의 내보내기 파일을 고르십시오.",
+  "Experimental": "실험 기능",
+  "Background input": "백그라운드 입력",
+  "Experimental. Macros send their clicks and keys straight to the GFN window instead of moving your mouse, so you can keep using the mouse while one runs. The GFN window must stay open (not minimized). If the game ignores this input, turn it off.": "실험 기능입니다. 매크로가 마우스를 움직이지 않고 클릭과 키 입력을 GFN 창에 직접 보내므로, 매크로가 도는 동안에도 마우스를 계속 쓸 수 있습니다. GFN 창은 열려 있어야 합니다(최소화 불가). 게임이 이 입력에 반응하지 않으면 끄십시오.",
+  "The GFN window closed, so input stopped.": "GFN 창이 닫혀 입력을 멈췄습니다.",
+  "The GFN window is minimized, so input stopped. Background input needs it open.": "GFN 창이 최소화되어 입력을 멈췄습니다. 백그라운드 입력은 창이 열려 있어야 합니다.",
+  "The game in the GFN window changed. No input was sent.": "GFN 창의 게임이 바뀌었습니다. 입력은 보내지 않았습니다."
 }

@@ -61,8 +61,22 @@ fn main() {
     }
 }
 
+/// One daemon per data folder: a test run (GFN_FLOW_STATE set) gets a lock of its own, so it can
+/// start beside the installed app. Its control endpoint lives in its own runtime folder too.
+fn instance_name() -> String {
+    use std::hash::{Hash, Hasher};
+    match std::env::var_os("GFN_FLOW_STATE") {
+        Some(dir) => {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            dir.hash(&mut hasher);
+            format!("GFNFlow.Native.Daemon.{:016x}", hasher.finish())
+        }
+        None => "GFNFlow.Native.Daemon".into(),
+    }
+}
+
 fn run(initial: Option<String>) {
-    let Some(_instance) = gfn_windows::single::acquire("GFNFlow.Native.Daemon") else {
+    let Some(_instance) = gfn_windows::single::acquire(&instance_name()) else {
         let _ = control::send(initial.as_deref().unwrap_or("show"));
         return;
     };

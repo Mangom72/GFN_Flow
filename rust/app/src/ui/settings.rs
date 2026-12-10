@@ -17,7 +17,7 @@ use crate::model::CaptureOwner;
 const SHORTCUT_TITLES: [(&str, &str); 4] =
     [("picker", "Open / stop macros"), ("vpn", "VPN on / off"), ("afk", "Anti-AFK on / off"), ("hotspot", "Toggle hotspot")];
 
-const INFO: [(&str, &str); 7] = [
+const INFO: [(&str, &str); 8] = [
     ("Page animations", "Slides between pages in this popup. Off: pages switch instantly."),
     ("Widget size", "Size of this F9 popup. Compact suits small screens; Large shows more macros at once."),
     (
@@ -35,6 +35,10 @@ const INFO: [(&str, &str); 7] = [
     (
         "Keep GFN alive",
         "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 minutes without input. Always: briefly switches to GFN, also on another desktop. Not on another desktop: only switches to GFN on the desktop you are using. Only while GFN is in front: never switches.",
+    ),
+    (
+        "Background input",
+        "Experimental. Macros send their clicks and keys straight to the GFN window instead of moving your mouse, so you can keep using the mouse while one runs. The GFN window must stay open (not minimized). If the game ignores this input, turn it off.",
     ),
     (
         "Game detection",
@@ -142,6 +146,8 @@ impl State {
         self.games(ui, page);
         self.vpn.ui(ui, page);
         self.shortcuts(ui, page);
+        bar_section(ui, &page.tr("Experimental"), None);
+        self.toggle(ui, page, "Background input", "background_input");
     }
 
     fn leave(&mut self, page: &mut Page) {
