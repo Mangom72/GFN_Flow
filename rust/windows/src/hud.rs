@@ -201,6 +201,43 @@ fn layout(hdc: HDC, content: &HudContent, scale: f32) -> (i32, i32) {
     (natural.max(px(content.width as f32)), px(height))
 }
 
+/// The mouse icon in a `size` px square, in whole pixels. Proportions follow Adwaita's
+/// input-mouse (24/32 wide, 4/32 lines); widths keep the parity of `size` so the margins on
+/// either side are equal.
+struct MouseGeometry {
+    /// Body left edge and width.
+    left: i32,
+    width: i32,
+    /// RoundRect corner ellipse.
+    corner: (i32, i32),
+    /// Outline thickness.
+    stroke: i32,
+    /// The wheel: left, top, right, bottom.
+    wheel: (i32, i32, i32, i32),
+}
+
+fn mouse_geometry(size: i32) -> MouseGeometry {
+    let mut width = (size as f32 * 0.75).round() as i32;
+    if (size - width) % 2 != 0 {
+        width -= 1;
+    }
+    let stroke = (size / 8).max(1);
+    let mut wheel_width = stroke;
+    if (size - wheel_width) % 2 != 0 {
+        wheel_width += 1;
+    }
+    let wheel_left = (size - wheel_width) / 2;
+    let wheel_top = ((size as f32 * 0.19).round() as i32).max(stroke + 1);
+    let wheel_bottom = ((size as f32 * 0.42).round() as i32).max(wheel_top + 1);
+    MouseGeometry {
+        left: (size - width) / 2,
+        width,
+        corner: (width - 1, (size as f32 * 0.6).round() as i32),
+        stroke,
+        wheel: (wheel_left, wheel_top, wheel_left + wheel_width, wheel_bottom),
+    }
+}
+
 /// The status icon, in the 12 px (16 px when compact) square at `(x, y)`.
 fn draw_icon(hdc: HDC, dot: Dot, x: i32, y: i32, size: i32) {
     let color = rgb(dot.color());
@@ -242,15 +279,24 @@ fn draw_icon(hdc: HDC, dot: Dot, x: i32, y: i32, size: i32) {
                 DeleteObject(mark);
             }
             Dot::Mouse => {
-                // input-mouse: a rounded body with the button split.
-                SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                let outline = CreatePen(PS_SOLID, (size / 8).max(1), color);
-                SelectObject(hdc, outline);
-                RoundRect(hdc, at(2.5, 0.5).x, at(0.0, 0.5).y, at(9.5, 0.0).x, at(0.0, 11.5).y, size / 2, size / 2);
-                let points = [at(6.0, 0.8), at(6.0, 4.5)];
-                Polyline(hdc, points.as_ptr(), 2);
+                // input-mouse: a rounded outline with the wheel floating inside, as filled shapes
+                // on whole pixels and centred, so both sides come out the same.
+                let m = mouse_geometry(size);
+                let left = x + m.left;
+                RoundRect(hdc, left, y, left + m.width, y + size, m.corner.0, m.corner.1);
+                let hole = CreateSolidBrush(rgb(BACKGROUND));
+                let hole_pen = CreatePen(PS_SOLID, 1, rgb(BACKGROUND));
+                SelectObject(hdc, hole);
+                SelectObject(hdc, hole_pen);
+                let t = m.stroke;
+                let inner = ((m.corner.0 - 2 * t).max(1), (m.corner.1 - 2 * t).max(1));
+                RoundRect(hdc, left + t, y + t, left + m.width - t, y + size - t, inner.0, inner.1);
+                SelectObject(hdc, brush);
                 SelectObject(hdc, pen);
-                DeleteObject(outline);
+                DeleteObject(hole);
+                DeleteObject(hole_pen);
+                let (wl, wt, wr, wb) = m.wheel;
+                FillRect(hdc, &RECT { left: x + wl, top: y + wt, right: x + wr, bottom: y + wb }, brush);
             }
         }
         SelectObject(hdc, old_pen);
@@ -626,6 +672,17 @@ mod tests {
         chunk(&mut out, b"IDAT", &zlib);
         chunk(&mut out, b"IEND", &[]);
         std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn mouse_icon_is_centred() {
+        for size in [12, 16, 18, 21, 24, 32] {
+            let m = mouse_geometry(size);
+            assert_eq!(m.left, size - m.left - m.width, "body margins at {size} px");
+            let (left, top, right, bottom) = m.wheel;
+            assert_eq!(left, size - right, "wheel margins at {size} px");
+            assert!(top > m.stroke && bottom > top, "wheel floats inside at {size} px");
+        }
     }
 
     /// Renders sample HUDs to target/hud-snaps and compares them with tests/hud-golden, byte for
