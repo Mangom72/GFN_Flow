@@ -49,13 +49,11 @@ Hover any ⓘ in Settings for a short explanation of how that option works. The 
 
 ## Install
 
-> Releases up to 0.3.0 are the earlier Python version, which needs MSYS2. Until the next release, [install from source](INSTALL.en.md#install-from-source).
-
-1. Download the ZIP from the [latest release](https://github.com/Mangom72/GFN_Flow/releases/latest) and extract it.
+1. Download the ZIP from the [latest release](https://github.com/Mangom72/GFN_Flow/releases/latest) and extract it. Select **Unblock** in the ZIP file's **Properties** first to avoid the Windows download warning.
 2. Open PowerShell in the extracted folder and run:
 
    ```powershell
-   .\Install-Windows.ps1 -StartOnSignIn
+   powershell -ExecutionPolicy Bypass -File .\Install-Windows.ps1 -StartOnSignIn
    ```
 
 3. Open **GFN Flow** from Start.

@@ -1,0 +1,46 @@
+# Pushing a tag such as v0.4.0 builds the ZIP and publishes it as a release.
+# Changes to the release files only try the build.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths: ['.github/workflows/release.yml', 'tools/Build-Release.ps1']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+      GFN_MINGW: C:\mingw64\bin
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the Rust toolchain
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - name: Run the tests
+        run: .\rust\cargo.ps1 test --locked
+      - name: Build the ZIP
+        run: |
+          $version = [regex]::Match((Get-Content rust\Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "The tag does not match version $version." }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          .\tools\Build-Release.ps1 -Version $version
+      - name: Check the programs without the build tools
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Expand-Archive "rust\target\dist\GFN_Flow-$env:VERSION.zip" check
+          $answer = & "check\GFN_Flow-$env:VERSION\GFNFlowVpn.exe" check
+          if ($answer -ne "GFNFlowVpn $env:VERSION") { throw "The VPN service answered: $answer" }
+          $app = Start-Process "check\GFN_Flow-$env:VERSION\gfn-flow.exe" -ArgumentList 'no-such-action' -PassThru -Wait
+          if ($app.ExitCode -ne 2) { throw "The app ended with $($app.ExitCode)." }
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME "rust\target\dist\GFN_Flow-$env:VERSION.zip" "rust\target\dist\GFN_Flow-$env:VERSION.sha256" --verify-tag --title "GFN Flow $env:VERSION" --notes-file ".github\releases\$env:VERSION.md"

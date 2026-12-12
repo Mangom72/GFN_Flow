@@ -2,15 +2,15 @@
 
 [README](../README.md) · [English](INSTALL.en.md) · [최신 다운로드](https://github.com/Mangom72/GFN_Flow/releases/latest)
 
-Windows 10 · 11 (x64)에서 동작합니다. 0.3.0까지의 릴리스는 MSYS2가 필요한 이전 Python 버전입니다. 그 버전을 설치하려면 ZIP에 들어 있는 안내를 따르십시오. 다음 릴리스가 나오기 전에는 [소스에서 설치](#소스에서-설치)하십시오.
+Windows 10 · 11 (x64)에서 동작합니다. 0.3.0까지의 릴리스는 이전 Python 버전이며, Linux는 0.3.0이 마지막입니다.
 
 ## 설치
 
-1. 최신 릴리스에서 ZIP을 받아 압축을 풉니다.
+1. 최신 릴리스에서 ZIP을 받아 압축을 풉니다. 풀기 전에 ZIP의 **속성**에서 **차단 해제**를 선택하면 Windows의 다운로드 경고가 뜨지 않습니다. 프로그램에는 아직 코드 서명이 없습니다.
 2. 압축을 푼 폴더에서 **일반 PowerShell**을 열고 실행합니다.
 
    ```powershell
-   .\Install-Windows.ps1
+   powershell -ExecutionPolicy Bypass -File .\Install-Windows.ps1
    ```
 
 3. 시작 메뉴에서 **GFN Flow**를 엽니다.
@@ -25,7 +25,7 @@ Windows 로그인 시 실행하려면 `-StartOnSignIn`을, 설치 직후 스튜�
 
 1. [Rust](https://rustup.rs/)를 `stable-x86_64-pc-windows-gnu` 도구 모음으로 설치합니다.
 2. [WinLibs](https://winlibs.com/)의 MinGW-w64를 `%USERPROFILE%\dev\winlibs`에 풉니다. 다른 곳에 두려면 환경 변수 `GFN_MINGW`에 `bin` 폴더를 지정합니다.
-3. 저장소 폴더에서 `.\Install-Windows.ps1`을 실행하면 빌드한 뒤 설치합니다.
+3. 저장소 폴더에서 같은 설치 명령을 실행하면 빌드한 뒤 설치합니다.
 
 ## VPN (선택 사항)
 
@@ -33,7 +33,7 @@ Windows 로그인 시 실행하려면 `-StartOnSignIn`을, 설치 직후 스튜�
 2. GFN Flow를 사용할 Windows 계정으로 **관리자 PowerShell**을 열고, 압축을 푼 폴더에서 전용 서비스를 설치합니다. 소스에서 설치했다면 저장소 폴더에서 실행합니다.
 
    ```powershell
-   .\Install-Windows-Vpn.ps1
+   powershell -ExecutionPolicy Bypass -File .\Install-Windows-Vpn.ps1
    ```
 
 3. 제공업체에서 서버 하나에 해당하는 WireGuard `.conf`를 받습니다.

@@ -5,6 +5,9 @@ param([Parameter(Mandatory)] [ValidatePattern('^\d+\.\d+\.\d+$')] [string]$Versi
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ((Get-Content -LiteralPath (Join-Path $root "rust\Cargo.toml") -Raw) -notmatch "(?m)^version = `"$([regex]::Escape($Version))`"") {
+    throw "rust\Cargo.toml has another version than $Version."
+}
 & (Join-Path $root 'rust\cargo.ps1') build --release
 if ($LASTEXITCODE) { throw 'The release build failed.' }
 

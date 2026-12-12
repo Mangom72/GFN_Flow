@@ -49,13 +49,11 @@ GeForce NOW(GFN)로 게임을 하다 보면 같은 로그인, 같은 메뉴 조�
 
 ## 설치
 
-> 0.3.0까지의 릴리스는 MSYS2가 필요한 이전 Python 버전입니다. 다음 릴리스가 나오기 전에는 [소스에서 설치](docs/INSTALL.md#소스에서-설치)하십시오.
-
-1. [최신 릴리스](https://github.com/Mangom72/GFN_Flow/releases/latest)에서 ZIP을 받아 압축을 풉니다.
+1. [최신 릴리스](https://github.com/Mangom72/GFN_Flow/releases/latest)에서 ZIP을 받아 압축을 풉니다. 풀기 전에 ZIP의 **속성**에서 **차단 해제**를 선택하면 Windows의 다운로드 경고가 뜨지 않습니다.
 2. 압축을 푼 폴더에서 PowerShell을 열고 실행합니다.
 
    ```powershell
-   .\Install-Windows.ps1 -StartOnSignIn
+   powershell -ExecutionPolicy Bypass -File .\Install-Windows.ps1 -StartOnSignIn
    ```
 
 3. 시작 메뉴에서 **GFN Flow**를 엽니다.

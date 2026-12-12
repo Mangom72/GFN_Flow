@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "gfn-core"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "fancy-regex",
  "image",
@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "gfn-flow"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "egui",
@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "gfn-vpn"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "gfn-core",
  "serde_json",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "gfn-windows"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "gfn-core",
  "serde_json",
