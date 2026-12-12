@@ -306,6 +306,7 @@ fn regex_escape(text: &str) -> String {
 }
 
 /// The numeric settings, kept as typed (GTK spin buttons).
+#[derive(Clone, PartialEq)]
 struct Numbers {
     repeat: String,
     repeat_delay: String,
@@ -314,6 +315,16 @@ struct Numbers {
     ref_width: String,
     ref_height: String,
     login_limit: String,
+}
+
+/// Everything Save would write, to tell an edited draft from an untouched one.
+#[derive(Clone, PartialEq)]
+struct Form {
+    m: Macro,
+    steps: Vec<String>,
+    numbers: Numbers,
+    account: String,
+    password: String,
 }
 
 pub(super) struct Draft {
@@ -334,6 +345,8 @@ pub(super) struct Draft {
     record_undo: Option<(Vec<String>, String, String)>,
     section: Section,
     selected: Option<usize>,
+    /// The selection the list last scrolled to.
+    shown: Option<usize>,
     inputs: Inputs,
     action_error: Option<String>,
     numbers: Numbers,
@@ -343,6 +356,10 @@ pub(super) struct Draft {
     shortcut_status: String,
     /// The original account, to tell whether it changed.
     original_user: String,
+    /// The fields as they were opened.
+    clean: Option<Form>,
+    /// The edits that "go back again to discard" was said about; a later edit asks again.
+    discard: Option<Form>,
 }
 
 impl Draft {
@@ -358,7 +375,7 @@ impl Draft {
         };
         let defaults = [(m.login_limit, 0), (m.repeat_delay, 0), (m.step_delay, 120), (m.jitter, 0), (m.ref_width, 1920), (m.ref_height, 1080)];
         let advanced_open = defaults.iter().any(|(value, default)| value != default);
-        Draft {
+        let mut draft = Draft {
             game: GameInputs::new(games, &m.game, &m.title_re),
             steps: m.steps.clone(),
             section: if m.game.is_empty() { Section::Settings } else { Section::Actions },
@@ -376,12 +393,47 @@ impl Draft {
             record_replace: true,
             record_undo: None,
             selected: None,
+            shown: None,
             inputs: Inputs::new(),
             action_error: None,
             numbers,
             advanced_open,
             shortcut_status: String::new(),
+            clean: None,
+            discard: None,
+        };
+        draft.clean = Some(draft.form());
+        draft
+    }
+
+    fn form(&self) -> Form {
+        Form {
+            m: self.m.clone(),
+            steps: self.steps.clone(),
+            numbers: self.numbers.clone(),
+            account: self.account.clone(),
+            password: self.password.clone(),
         }
+    }
+
+    pub(super) fn unsaved(&self) -> bool {
+        self.clean.as_ref() != Some(&self.form())
+    }
+
+    /// True when the editor may be left. With unsaved edits the first attempt only warns.
+    fn confirm_leave(&mut self) -> bool {
+        let form = self.form();
+        if self.clean.as_ref() == Some(&form) || self.discard.as_ref() == Some(&form) {
+            return true;
+        }
+        self.discard = Some(form);
+        false
+    }
+
+    /// The settings page with the account fields open, as after managing accounts.
+    pub(super) fn show_credentials(&mut self) {
+        self.section = Section::Settings;
+        self.credentials_open = true;
     }
 
     fn reference(&self) -> Result<(i64, i64), String> {
@@ -466,7 +518,7 @@ fn step_parts(page: &Page, raw: &str) -> (String, String) {
         "wait" => format!("{value} ms"),
         "button" => {
             let (button, state) = value.split_once(',').unwrap_or((value, ""));
-            format!("{button}{}", if state == "1" { " · Press" } else { " · Release" })
+            format!("{} · {}", page.tr(button), page.tr(if state == "1" { "Press" } else { "Release" }))
         }
         "wheel" => {
             let mut parts = value.split(',').map(|v| v.trim().parse::<i64>().unwrap_or(0));
@@ -474,7 +526,7 @@ fn step_parts(page: &Page, raw: &str) -> (String, String) {
             [(if x > 0 { "Right" } else { "Left" }, x), (if y > 0 { "Up" } else { "Down" }, y)]
                 .iter()
                 .filter(|(_, amount)| *amount != 0)
-                .map(|(title, amount)| format!("{title} {}", amount.abs()))
+                .map(|(title, amount)| format!("{} {}", page.tr(title), amount.abs()))
                 .collect::<Vec<_>>()
                 .join(", ")
         }
@@ -504,15 +556,16 @@ impl State {
             self.say(format!("Captured click position {x},{y}. Save the macro to keep it."), false);
         }
         let mut keep = true;
-        if std::mem::take(&mut self.back) {
-            if draft.recording {
-                self.record_back(page, &mut draft);
+        let back = std::mem::take(&mut self.back);
+        if back && draft.recording {
+            self.record_back(page, &mut draft);
+        } else if back || (!draft.capturing && !draft.recording && ui.input(|i| i.key_pressed(egui::Key::Escape))) {
+            keep = !draft.confirm_leave();
+            if keep {
+                self.say("Unsaved changes. Save, or go back again to discard them.", true);
             } else {
-                keep = false;
+                self.status.clear();
             }
-        }
-        if !draft.capturing && !draft.recording && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            keep = false;
         }
         ui.label(RichText::new(page.tr(if draft.is_new { "New macro" } else { "Edit macro" })).font(font(14.0, 600)).color(TEXT));
         let mut index = if draft.section == Section::Settings { 0 } else { 1 };
@@ -576,7 +629,7 @@ impl State {
     }
 
     fn settings_tab(&mut self, ui: &mut egui::Ui, page: &mut Page, draft: &mut Draft) {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        super::super::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
             let width = ui.available_width();
             ui.spacing_mut().item_spacing.y = 12.0;
             section(ui, page.tr("Identity"));
@@ -623,7 +676,12 @@ impl State {
                         .on_hover_text(page.tr("Add a second account for this login or change a saved one."))
                         .clicked()
                     {
-                        self.accounts = Some(super::accounts::Accounts::open(page, &draft.m));
+                        if draft.unsaved() {
+                            self.say("Save or discard your changes before managing accounts.", true);
+                        } else {
+                            self.status.clear();
+                            self.accounts = Some(super::accounts::Accounts::open(page, &draft.m));
+                        }
                     }
                 }
                 ui.spacing_mut().item_spacing.y = 12.0;
@@ -794,13 +852,17 @@ impl State {
         // The inspector below the list: New action, the typed fields, the step tools.
         let inspector = self.inspector_height(draft);
         let list_height = (ui.available_height() - inspector - 8.0).max(33.0);
-        egui::ScrollArea::vertical().id_salt("steps").max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
+        super::super::scroll(ui, egui::ScrollArea::vertical().id_salt("steps").max_height(list_height).auto_shrink([false, false]), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut clicked = None;
             for (index, raw) in draft.steps.iter().enumerate() {
                 let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 33.0), egui::Sense::click());
                 if draft.selected == Some(index) {
                     ui.painter().rect_filled(rect, 0, SELECTED);
+                    if draft.shown != draft.selected {
+                        // An added, moved or recorded action may be outside the view.
+                        ui.scroll_to_rect(rect, None);
+                    }
                 }
                 if response.has_focus() {
                     ui.painter().rect_stroke(rect, 0, egui::Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
@@ -818,6 +880,7 @@ impl State {
                     clicked = Some(index);
                 }
             }
+            draft.shown = draft.selected;
             if let Some(index) = clicked {
                 draft.select(Some(index));
             }
@@ -1127,7 +1190,7 @@ impl State {
         let width = ui.available_width();
         let controls = 28.0;
         let height = (ui.available_height() - controls - 8.0).max(40.0);
-        egui::ScrollArea::vertical().id_salt("record").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+        super::super::scroll(ui, egui::ScrollArea::vertical().id_salt("record").max_height(height).auto_shrink([false, false]), |ui| {
             ui.spacing_mut().item_spacing.y = 12.0;
             section(ui, page.tr("Record actions"));
             muted(ui, page.tr(if armed { "Recording armed. Return to your game and press F9." } else { "Esc is recorded. F9 starts/stops recording." }));
@@ -1395,4 +1458,35 @@ fn save_draft(page: &mut Page, draft: &mut Draft) -> Result<(), String> {
     draft.original_user = account.clone();
     draft.loaded_account = account;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft() -> Draft {
+        Draft::new(gfn_core::library::new_macro("normal").unwrap(), false, String::new(), Vec::new())
+    }
+
+    #[test]
+    fn an_untouched_draft_closes_at_once() {
+        let mut draft = draft();
+        assert!(!draft.unsaved());
+        assert!(draft.confirm_leave());
+    }
+
+    #[test]
+    fn unsaved_edits_need_a_second_back() {
+        let mut draft = draft();
+        draft.steps.push("wait:100".into());
+        assert!(draft.unsaved());
+        assert!(!draft.confirm_leave());
+        assert!(draft.confirm_leave());
+        // An edit after the warning asks again; undoing every edit needs no warning.
+        draft.numbers.repeat = "7".into();
+        assert!(!draft.confirm_leave());
+        draft.numbers.repeat = "1".into();
+        draft.steps.pop();
+        assert!(!draft.unsaved() && draft.confirm_leave());
+    }
 }

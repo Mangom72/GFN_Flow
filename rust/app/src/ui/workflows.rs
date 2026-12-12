@@ -217,9 +217,15 @@ impl State {
         });
         let workflows: Vec<(String, String)> =
             page.m.visual.store.as_ref().map(|s| s.workflows().iter().map(|w| (w.id.clone(), w.name.clone())).collect()).unwrap_or_default();
-        let current = self.selected.as_ref().and_then(|id| workflows.iter().find(|(i, _)| i == id)).map(|(_, n)| n.clone());
+        let current = self
+            .selected
+            .as_ref()
+            .and_then(|id| workflows.iter().find(|(i, _)| i == id))
+            .map(|(_, n)| n.clone())
+            .or_else(|| self.draft.as_ref().map(|d| d.name.clone()))
+            .unwrap_or_else(|| page.tr("Choose…"));
         ui.add_enabled_ui(!workflows.is_empty(), |ui| {
-            combo("workflow", current.unwrap_or_default(), ui.available_width()).show_ui(ui, |ui| {
+            combo("workflow", current, ui.available_width()).show_ui(ui, |ui| {
                     for (id, name) in &workflows {
                         if ui.selectable_label(self.selected.as_ref() == Some(id), name).clicked() {
                             self.select(page, Some(id.clone()));
@@ -250,7 +256,7 @@ impl State {
                 }
         });
         let bottom = 78.0;
-        egui::ScrollArea::vertical().max_height((ui.available_height() - bottom).max(80.0)).auto_shrink([false, false]).show(ui, |ui| {
+        super::scroll(ui, egui::ScrollArea::vertical().max_height((ui.available_height() - bottom).max(80.0)).auto_shrink([false, false]), |ui| {
             match self.draft.take() {
                 None => {
                     if error.is_empty() {

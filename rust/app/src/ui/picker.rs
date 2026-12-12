@@ -53,7 +53,7 @@ impl State {
         let bar = 1.0 + 8.0 + 28.0;
         let footer = bar + if selected.is_some() { bar + 8.0 } else { 0.0 };
         let list_height = (ui.available_height() - footer - 8.0).max(60.0);
-        egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
+        super::scroll(ui, egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (index, (kind, title)) in gfn_core::library::TYPES.into_iter().enumerate() {
                 if index > 0 {
@@ -75,7 +75,7 @@ impl State {
                 }
                 for row in members {
                     let is_selected = self.selected.as_ref() == Some(&row.id);
-                    let response = super::row(ui, is_selected, &row.name, &row.detail, TEXT).on_hover_text(&row.name);
+                    let response = super::row(ui, is_selected, &row.name, &row.detail, TEXT);
                     if response.clicked() {
                         self.selected = Some(row.id.clone());
                     }

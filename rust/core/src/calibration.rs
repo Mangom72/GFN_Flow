@@ -52,7 +52,7 @@ fn read_state(path: &Path) -> Result<Value> {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .ok_or_else(|| Error::msg("진행 중인 좌표 보정이 없습니다. 먼저 Ctrl+Alt+M을 누르세요"))
+        .ok_or_else(|| Error::msg("No login calibration is in progress. Start it from More tools."))
 }
 
 fn point_list(value: &Value) -> Vec<(i64, i64)> {
@@ -70,10 +70,10 @@ fn point_list(value: &Value) -> Vec<(i64, i64)> {
 /// Start calibrating the profile detected for `window`.
 pub fn start(profiles: &[Profile], window: &Window, state_path: &Path) -> Result<()> {
     let Some(profile) = detect_profile(profiles, &window.title) else {
-        return Err(Error::msg("보정할 게임의 로그인 화면을 활성화한 뒤 Ctrl+Alt+M을 누르세요"));
+        return Err(Error::msg("Focus the game you want to calibrate and try again."));
     };
     if window.width < 640 || window.height < 360 {
-        return Err(Error::msg("GFN 창 크기를 확인할 수 없어 보정을 중단했습니다"));
+        return Err(Error::msg("The GFN window size is unavailable, so calibration stopped."));
     }
     let old_points = points(profile);
     if old_points.is_empty() {
@@ -114,24 +114,24 @@ pub fn capture(profiles: &[Profile], state_path: &Path, config_path: &Path, curr
     let mut state = read_state(state_path)?;
     let profile_name = state["profile"].as_str().unwrap_or_default().to_string();
     let Some(profile) = profiles.iter().find(|p| p.name == profile_name) else {
-        return Err(Error::msg(format!("'{profile_name}' 프로필을 찾을 수 없습니다")));
+        return Err(Error::msg(format!("Profile '{profile_name}' was not found.")));
     };
     let saved = state["window"].clone();
     if current.address != saved["address"].as_str().unwrap_or_default() {
-        return Err(Error::msg("보정을 시작한 GFN 창을 활성화한 상태에서 좌표를 기록하세요"));
+        return Err(Error::msg("Capture the point with the GFN window you started in focused."));
     }
     let size = |key: &str| saved[key].as_i64().unwrap_or(0);
     if (i64::from(current.width), i64::from(current.height)) != (size("width"), size("height")) {
-        return Err(Error::msg("보정 중 GFN 창 크기가 바뀌었습니다. Ctrl+Alt+M으로 다시 시작하세요"));
+        return Err(Error::msg("The GFN window size changed. Start calibration again."));
     }
     let local = (i64::from(cursor.0 - current.x), i64::from(cursor.1 - current.y));
     if !(0..i64::from(current.width)).contains(&local.0) || !(0..i64::from(current.height)).contains(&local.1) {
-        return Err(Error::msg("마우스를 GFN 창 안의 지정할 위치에 올려놓으세요"));
+        return Err(Error::msg("Point at the position inside the GFN window."));
     }
     let old_points = point_list(&state["old_points"]);
     let mut new_points = point_list(&state["new_points"]);
     if new_points.len() >= old_points.len() {
-        return Err(Error::msg("좌표 보정이 이미 완료됐습니다"));
+        return Err(Error::msg("Login calibration is already complete."));
     }
     new_points.push(local);
     state["new_points"] = json!(new_points.iter().map(|(x, y)| json!([x, y])).collect::<Vec<_>>());
@@ -178,7 +178,7 @@ fn save(profile: &Profile, size: (i64, i64), old: &[(i64, i64)], new: &[(i64, i6
     let section = Regex::new(&format!(r"(?ms)(^\[{}\]\s*$)(.*?)(?=^\[|\z)", fancy_regex::escape(&profile.name)))
         .map_err(|e| Error::msg(e.to_string()))?;
     let Some(found) = section.captures(&source).map_err(|e| Error::msg(e.to_string()))? else {
-        return Err(Error::msg(format!("'{}' 프로필 설정 구역을 찾지 못했습니다", profile.name)));
+        return Err(Error::msg(format!("Profile '{}' was not found.", profile.name)));
     };
     let body = found.get(2).ok_or_else(|| Error::msg("profile section"))?;
     let mut block = body.as_str().to_string();

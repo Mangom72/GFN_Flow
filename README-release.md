@@ -84,6 +84,8 @@ The VPN is optional. Install [WireGuard for Windows](https://www.wireguard.com/i
 .\Install-Windows-Vpn.ps1
 ```
 
+After updating GFN Flow, run `.\Update-Windows-Vpn.ps1` the same way to update the VPN service. Your VPN profiles and a connected VPN are kept.
+
 Open **Settings → VPN**, choose a provider and country, and import its single-server WireGuard `.conf` file. Search the country menu by name or two-letter code. Select **Use profile** to assign it to F10. Disconnect before switching the active profile.
 
 Supported sources: [NordVPN](https://support.nordvpn.com/hc/en-us/articles/51470867535633), [Proton VPN Free or Plus](https://protonvpn.com/support/wireguard-configurations), [Mullvad](https://mullvad.net/en/help/wireguard-app-windows), and [Surfshark](https://support.surfshark.com/hc/en-us/articles/6586553044498). Available countries depend on your provider and plan. The VPN service applies the GFN routes and leaves the default internet route in place. Profile imports, F10, and the NordVPN Japan server comparison run without administrator prompts after setup.

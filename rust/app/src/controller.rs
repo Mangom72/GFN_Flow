@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -197,6 +197,32 @@ pub fn load_attempted() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Threads that are sending a macro's input.
+static SENDING: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts one such thread for as long as it lives.
+struct Sending;
+
+impl Sending {
+    fn start() -> Self {
+        SENDING.fetch_add(1, Ordering::SeqCst);
+        Sending
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn wait_for_input(limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while SENDING.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 impl Controller {
     pub fn new(model: Arc<Mutex<Model>>, events: Sender<Event>, receiver: Receiver<Event>, repaint: Repaint) -> Self {
         Controller {
@@ -314,6 +340,8 @@ impl Controller {
         if let Some(tray) = &self.tray {
             tray.close();
         }
+        // A cancelled macro still has to let go of the keys and buttons it holds.
+        wait_for_input(Duration::from_secs(3));
         self.vpn_cancel.store(true, Ordering::SeqCst);
         vpn::wait_for_scan(Duration::from_secs(30));
         let _ = std::fs::remove_file(paths::runtime_dir().join("picker-endpoint.json"));
@@ -816,7 +844,7 @@ impl Controller {
     }
 
     fn toggle(&mut self) {
-        let busy = self.lock().busy;
+        let busy = self.lock().busy && !self.utility_running;
         if busy {
             self.open(true); // Stops the running macro.
         } else if popup::is_visible() {
@@ -846,6 +874,21 @@ impl Controller {
         }
         if auto && self.record_stopped_at.is_some_and(|at| at.elapsed() < Duration::from_millis(300)) {
             return; // A late stop key must never become an automatic login.
+        }
+        if self.utility_running {
+            // The VPN, hotspot or a restart is at work: the popup shows it, but starts nothing.
+            if popup::is_visible() {
+                if auto {
+                    self.hide();
+                }
+            } else {
+                let active = active_window();
+                let allowed = !auto || Self::can_open_on_f9(&self.lock(), &active);
+                if allowed {
+                    self.show_popup();
+                }
+            }
+            return;
         }
         if self.lock().busy {
             if auto
@@ -1576,6 +1619,11 @@ impl Controller {
             if m.busy || m.visual.active || m.login_choice.is_some() || popup::is_visible() {
                 return;
             }
+            // Nor between arming a recording (or choosing a macro or a position) and the F9
+            // in the game that starts it.
+            if m.recording.is_some() || m.record_review || m.pending.is_some() || m.point_capture.is_some() || self.calibrating {
+                return;
+            }
             let due: Vec<Macro> = m
                 .library
                 .macros()
@@ -1714,7 +1762,9 @@ impl Controller {
         let cancel = Cancel::new();
         self.cancel = Some(cancel.clone());
         let events = self.events.clone();
+        let sending = Sending::start();
         let spawned = std::thread::Builder::new().name("gfn-playback".into()).spawn(move || {
+            let _sending = sending;
             let device: Box<dyn Device> = match target {
                 Some(hwnd) => Box::new(BackgroundDevice::new(hwnd as _)),
                 None => Box::new(WinDevice),
@@ -1915,7 +1965,9 @@ impl Controller {
         self.set_macro_blocked(true);
         let host = VisualHost { model: self.model.clone(), events: self.events.clone(), profiles, game, cancel: cancel.clone(), type_delay, step_delay };
         let events = self.events.clone();
+        let sending = Sending::start();
         let spawned = std::thread::Builder::new().name("gfn-workflow".into()).spawn(move || {
+            let _sending = sending;
             // The runner reports the outcome through progress.
             let _ = WorkflowRunner::new(&host, cancel).run(&workflow);
             let _ = events.send(Event::VisualFinished);

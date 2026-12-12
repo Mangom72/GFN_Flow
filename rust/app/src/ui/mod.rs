@@ -328,6 +328,7 @@ pub fn row(ui: &mut egui::Ui, selected: bool, name: &str, detail: &str, color: C
         ui.painter().layout_job(job)
     };
     let name_galley = line(name, font(14.0, 600), color);
+    let elided = name_galley.elided;
     let left = rect.left() + 20.0;
     if detail.is_empty() {
         ui.painter().galley(egui::pos2(left, rect.center().y - name_galley.size().y / 2.0), name_galley, color);
@@ -339,7 +340,23 @@ pub fn row(ui: &mut egui::Ui, selected: bool, name: &str, detail: &str, color: C
         ui.painter().galley(egui::pos2(left, top), name_galley, color);
         ui.painter().galley(egui::pos2(left, top + name_height), detail_galley, MUTED);
     }
-    response
+    // The tooltip would cover the next row, so it appears only when the name does not fit.
+    if elided { response.on_hover_text(name) } else { response }
+}
+
+/// A page's scroll area. Its bar runs in the page margin, so it never covers the right edge of
+/// the content, which keeps the page's width.
+pub fn scroll(ui: &mut egui::Ui, area: egui::ScrollArea, contents: impl FnOnce(&mut egui::Ui)) {
+    const GUTTER: f32 = 8.0;
+    let page = ui.available_rect_before_wrap();
+    let wide = page.with_max_x(page.max.x + GUTTER);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(wide));
+    area.show(&mut child, |ui| {
+        ui.set_max_width(page.width());
+        contents(ui);
+    });
+    let used = child.min_rect();
+    ui.advance_cursor_after_rect(used.with_max_x(page.max.x));
 }
 
 /// A horizontal rule in the line color with `space` above and below (.context-bar border).

@@ -85,7 +85,7 @@ impl State {
         let mut save = false;
         ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_min_size(size);
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            super::super::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let Some(m) = page.m.library.get(&accounts.target).cloned() else {
                     muted(ui, page.tr("Create a login macro in the Library first."));
@@ -215,6 +215,15 @@ impl State {
         }
         if keep {
             self.accounts = Some(accounts);
+        } else if let Some(id) = self.draft.take().map(|d| d.m.id) {
+            // The editor below still holds the macro from before: saving it would undo the
+            // accounts just changed, so open it again from the library.
+            if let Some(m) = page.m.library.get(&id).cloned() {
+                self.open(page, Some(m), "");
+                if let Some(draft) = &mut self.draft {
+                    draft.show_credentials();
+                }
+            }
         }
     }
 }

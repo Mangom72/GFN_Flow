@@ -356,7 +356,7 @@ impl State {
         let footer = 14.0 + if selected.is_some() { 8.0 + 37.0 } else { 0.0 };
         let list_height = (ui.available_height() - footer - 14.0).max(60.0);
         let mut activate = None;
-        egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
+        super::scroll(ui, egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (kind, title, members) in &groups {
                 let id = egui::Id::NULL.with(("studio-group", *kind));
@@ -391,8 +391,10 @@ impl State {
                     }
                     let color = if state.is_empty() { TEXT } else { MUTED };
                     let is_selected = self.selected.as_ref() == Some(&m.id);
-                    let tip = if state.is_empty() { m.name.clone() } else { format!("{}\n{}", m.name, page.tr(state)) };
-                    let response = super::row(ui, is_selected, &m.name, &detail, color).on_hover_text(tip);
+                    let mut response = super::row(ui, is_selected, &m.name, &detail, color);
+                    if !state.is_empty() {
+                        response = response.on_hover_text(page.tr(state));
+                    }
                     if response.clicked() {
                         self.selected = Some(m.id.clone());
                     }
@@ -606,10 +608,12 @@ impl State {
     /// The picker's "Record a macro for this game": a new normal macro, recording armed with
     /// the default options (quick_record in the GTK app).
     fn record_new(&mut self, page: &mut Page) {
-        if self.draft.is_some() {
+        if self.draft.as_ref().is_some_and(Draft::unsaved) {
             self.say("Save or discard the macro you are editing first.", true);
             return;
         }
+        self.accounts = None;
+        self.files = None;
         self.tab = Tab::Library;
         self.open(page, None, "normal");
         if let Some(mut draft) = self.draft.take() {
@@ -705,7 +709,7 @@ fn history(ui: &mut egui::Ui, page: &mut Page) {
     let entries = page.m.history.entries.clone();
     let help_height = 20.0;
     let list_height = (ui.available_height() - help_height - 8.0).max(60.0);
-    egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
+    super::scroll(ui, egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         if entries.is_empty() {
             ui.allocate_ui_with_layout(
@@ -728,6 +732,7 @@ fn history(ui: &mut egui::Ui, page: &mut Page) {
                 ui.painter().layout_job(job)
             };
             let name = line(egui::text::LayoutJob::simple_singleline(entry.name.clone(), font(13.0, 700), TEXT));
+            let elided = name.elided;
             let mut meta = egui::text::LayoutJob::default();
             let format = |color| egui::TextFormat { font_id: font(11.0, 400), color, ..Default::default() };
             meta.append(&format!("{} · ", super::local_time(entry.at)), 0.0, format(MUTED));
@@ -738,7 +743,9 @@ fn history(ui: &mut egui::Ui, page: &mut Page) {
             let name_height = name.size().y;
             ui.painter().galley(egui::pos2(rect.left() + 12.0, top), name, TEXT);
             ui.painter().galley(egui::pos2(rect.left() + 12.0, top + name_height), meta, MUTED);
-            response.on_hover_text(&entry.name);
+            if elided {
+                response.on_hover_text(&entry.name);
+            }
         }
     });
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {

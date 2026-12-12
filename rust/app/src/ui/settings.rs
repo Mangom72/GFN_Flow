@@ -22,19 +22,19 @@ const INFO: [(&str, &str); 8] = [
     ("Widget size", "Size of this F9 popup. Compact suits small screens; Large shows more macros at once."),
     (
         "Open the picker",
-        "When F9 opens this popup. Always: in any app. GeForce NOW running: while GFN is open. GeForce NOW focused: only while the GFN window is selected. GFN game running: only while a detected game runs.",
+        "When F9 opens this popup. Always: in any app. GeForce NOW running: while GFN is open. GeForce NOW focused: only while the GFN window is selected. GFN game running: while a game is detected in GFN.",
     ),
     (
         "Run login macro on first F9",
-        "The first F9 in each game session runs that game's login macro instead of opening this popup. It runs only while the game is focused. Off: F9 always opens the popup.",
+        "The first F9 in each game session runs that game's login macro instead of opening this popup, and asks for the account if there are several. It runs only while the game is focused. Off: F9 always opens the popup.",
     ),
     (
         "Reopen picker after normal macros",
-        "When a normal macro finishes successfully, this popup opens again so you can run the next one.",
+        "When a normal macro finishes successfully, this popup opens again so you can run the next one. Login macros never reopen it.",
     ),
     (
         "Keep GFN alive",
-        "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 minutes without input. Always: briefly switches to GFN, also on another desktop. Not on another desktop: only switches to GFN on the desktop you are using. Only while GFN is in front: never switches.",
+        "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 idle minutes. It waits while you are playing. Always: if GFN is behind other windows or on another virtual desktop, it switches there for about a second and back. Not on another desktop: only switches to GFN on the desktop you are using. Only while GFN is in front: never switches.",
     ),
     (
         "Background input",
@@ -91,7 +91,7 @@ impl State {
         let size = egui::vec2(ui.available_width(), (ui.available_height() - footer - 12.0).max(60.0));
         ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.set_min_size(size);
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            super::scroll(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 self.content(ui, page);
             });
@@ -415,12 +415,17 @@ fn list(ui: &mut egui::Ui, id: &str, names: &[String], selected: &mut Option<Str
             } else if response.hovered() {
                 ui.painter().rect_filled(rect, 5, HOVER);
             }
-            let galley = ui.painter().layout(name.clone(), font(14.0, 600), TEXT, rect.width() - 32.0);
+            let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), font(14.0, 600), TEXT);
+            job.wrap = egui::text::TextWrapping { max_width: rect.width() - 32.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+            let galley = ui.painter().layout_job(job);
+            let elided = galley.elided;
             ui.painter().galley(egui::pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
             if response.clicked() {
                 *selected = if on { None } else { Some(name.clone()) };
             }
-            response.on_hover_text(name);
+            if elided {
+                response.on_hover_text(name);
+            }
         }
     });
 }
