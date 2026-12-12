@@ -23,6 +23,6 @@ jobs:
           cargo test --locked --no-fail-fast 2>&1 | Tee-Object test.log
           $code = $LASTEXITCODE
           # Show what failed on the run page, which is readable without signing in.
-          Select-String -Path test.log -Pattern "^error", "FAILED", "panicked at" -Context 0,2 | Select-Object -First 9 |
+          Select-String -CaseSensitive -Path test.log -Pattern "^error", "FAILED", "panicked at" -Context 0,2 | Select-Object -First 9 |
             ForEach-Object { Write-Output ("::error::" + ((@($_.Line) + $_.Context.PostContext) -join " | ")) }
           exit $code

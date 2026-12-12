@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn the_best_server_is_saved_after_cleanup() {
         let mut backend = Fake::default();
-        let report = search(&mut backend, slow(), [measured(50.0, 2.0, 0), measured(20.0, 2.0, 1), measured(25.0, 2.0, 0)]).unwrap();
+        let mut report = search(&mut backend, slow(), [measured(50.0, 2.0, 0), measured(20.0, 2.0, 1), measured(25.0, 2.0, 0)]).unwrap();
         assert_eq!(report["best"]["hostname"], "jp3.nordvpn.com");
         assert_eq!(backend.events[backend.events.len() - 2..], ["cleanup", "save jp3.nordvpn.com"]);
         assert_eq!(report["target"], "66.22.131.132:443");
@@ -384,7 +384,9 @@ mod tests {
         assert_eq!(report["results"].as_array().unwrap().len(), 4);
         assert_eq!(report["direct"]["gateway"], "g");
         assert_eq!(report["direct_fastest"], false);
-        // The app accepts what was written.
+        // The app accepts what was written. A fixed time, because the last digit of one may change in a file.
+        assert!(report["tested_at"].as_f64().unwrap() > 1.7e9);
+        report["tested_at"] = json!(1.0);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("report.json");
         std::fs::write(&path, report.to_string()).unwrap();
