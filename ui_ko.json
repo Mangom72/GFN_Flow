@@ -733,5 +733,14 @@
   "Experimental. Macros send their clicks and keys straight to the GFN window instead of moving your mouse, so you can keep using the mouse while one runs. The GFN window must stay open (not minimized). If the game ignores this input, turn it off.": "실험 기능입니다. 매크로가 마우스를 움직이지 않고 클릭과 키 입력을 GFN 창에 직접 보내므로, 매크로가 도는 동안에도 마우스를 계속 쓸 수 있습니다. GFN 창은 열려 있어야 합니다(최소화 불가). 게임이 이 입력에 반응하지 않으면 끄십시오.",
   "The GFN window closed, so input stopped.": "GFN 창이 닫혀 입력을 멈췄습니다.",
   "The GFN window is minimized, so input stopped. Background input needs it open.": "GFN 창이 최소화되어 입력을 멈췄습니다. 백그라운드 입력은 창이 열려 있어야 합니다.",
-  "The game in the GFN window changed. No input was sent.": "GFN 창의 게임이 바뀌었습니다. 입력은 보내지 않았습니다."
+  "The game in the GFN window changed. No input was sent.": "GFN 창의 게임이 바뀌었습니다. 입력은 보내지 않았습니다.",
+  "Tests the GFN connection route through Tokyo and Osaka VPN servers. Measures TCP latency, variation and failed connections; this is not a streaming bandwidth or packet-loss test. The game stream keeps its current route. The best server is saved for your next VPN connection. Includes a direct connection test. If direct is fastest, VPN disconnects 10 seconds after game detection. Automatic disconnect requires a result from the same network within 24 hours. Server testing may briefly increase latency or interrupt the game. If the VPN is on, it turns off during the test and then reconnects.": "도쿄와 오사카 VPN 서버 및 VPN 미사용 GFN 연결 경로를 비교합니다. TCP 지연 시간, 편차와 연결 실패 횟수를 측정하며 스트리밍 대역폭이나 패킷 손실 테스트가 아닙니다. 게임 스트림은 현재 경로를 유지합니다. 최적 VPN 서버는 다음 연결부터 사용됩니다. VPN 미사용이 가장 빠르면 게임 감지 10초 후 VPN을 해제합니다. 자동 해제에는 동일한 네트워크에서 24시간 이내에 측정한 결과가 필요합니다. 서버 테스트 중 일시적으로 지연 시간이 늘거나 게임이 중단될 수 있습니다. VPN이 켜져 있으면 테스트하는 동안 껐다가 다시 연결합니다.",
+  "Server testing may briefly increase latency or interrupt the game. If the VPN is on, it turns off during the test and then reconnects.": "서버 테스트 중 일시적으로 지연 시간이 늘거나 게임이 중단될 수 있습니다. VPN이 켜져 있으면 테스트하는 동안 껐다가 다시 연결합니다.",
+  "The WireGuard tunnel did not reach the expected state.": "WireGuard 터널을 시작하거나 멈추지 못했습니다. 잠시 후 다시 시도하세요.",
+  "The VPN service could not complete the request.": "VPN 서비스가 요청을 처리하지 못했습니다.",
+  "The VPN service did not complete the request.": "VPN 서비스가 요청을 끝내지 못했습니다.",
+  "The VPN tunnel is already changing state.": "VPN 연결 상태가 바뀌는 중입니다. 잠시 후 다시 시도하세요.",
+  "A previous VPN probe tunnel still exists.": "이전 서버 비교에 쓴 임시 터널이 아직 남아 있습니다.",
+  "The temporary VPN tunnel did not receive the test route.": "임시 VPN 터널에 테스트 경로를 설정하지 못했습니다.",
+  "The WireGuard interface is unavailable.": "WireGuard 네트워크 인터페이스를 찾을 수 없습니다."
 }

@@ -240,12 +240,14 @@ def named_interface(name):
 def network_identity():
     index = interface_for('1.1.1.1')
     command = (
-        f"$i=Get-NetIPConfiguration -InterfaceIndex {index};"
+        # Get-NetIPConfiguration returns the same fields but takes 4 to 8 seconds.
+        f"$r=Get-NetRoute -InterfaceIndex {index} -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue;"
+        f"$i=Get-NetIPAddress -InterfaceIndex {index} -AddressFamily IPv4 -ErrorAction SilentlyContinue;"
         f"$a=Get-NetAdapter | Where-Object ifIndex -eq {index} | Select-Object -First 1;"
-        "if(-not $a.HardwareInterface -or -not $i.IPv4DefaultGateway){exit 2};"
+        "if(-not $a.HardwareInterface -or -not $r){exit 2};"
         "[pscustomobject]@{adapter=[string]$a.InterfaceGuid;"
-        "gateway=[string]$i.IPv4DefaultGateway.NextHop;"
-        "address=[string]$i.IPv4Address.IPAddress}|ConvertTo-Json -Compress"
+        "gateway=[string]$r.NextHop;"
+        "address=[string]$i.IPAddress}|ConvertTo-Json -Compress"
     )
     output = subprocess.run([str(POWERSHELL), '-NoProfile', '-NonInteractive', '-Command', command],
                             capture_output=True, text=True, check=True, timeout=8,

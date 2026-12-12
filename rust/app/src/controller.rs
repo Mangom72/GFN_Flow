@@ -314,6 +314,8 @@ impl Controller {
         if let Some(tray) = &self.tray {
             tray.close();
         }
+        self.vpn_cancel.store(true, Ordering::SeqCst);
+        vpn::wait_for_scan(Duration::from_secs(30));
         let _ = std::fs::remove_file(paths::runtime_dir().join("picker-endpoint.json"));
         std::process::exit(0);
     }

@@ -165,12 +165,14 @@ pub fn interface_for(address: Ipv4Addr) -> Result<u32> {
 pub fn network_identity() -> Result<Value> {
     let index = interface_for(Ipv4Addr::new(1, 1, 1, 1))?;
     let command = format!(
-        "$i=Get-NetIPConfiguration -InterfaceIndex {index};\
+        // Get-NetIPConfiguration returns the same fields but takes 4 to 8 seconds.
+        "$r=Get-NetRoute -InterfaceIndex {index} -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue;\
+         $i=Get-NetIPAddress -InterfaceIndex {index} -AddressFamily IPv4 -ErrorAction SilentlyContinue;\
          $a=Get-NetAdapter | Where-Object ifIndex -eq {index} | Select-Object -First 1;\
-         if(-not $a.HardwareInterface -or -not $i.IPv4DefaultGateway){{exit 2}};\
+         if(-not $a.HardwareInterface -or -not $r){{exit 2}};\
          [pscustomobject]@{{adapter=[string]$a.InterfaceGuid;\
-         gateway=[string]$i.IPv4DefaultGateway.NextHop;\
-         address=[string]$i.IPv4Address.IPAddress}}|ConvertTo-Json -Compress"
+         gateway=[string]$r.NextHop;\
+         address=[string]$i.IPAddress}}|ConvertTo-Json -Compress"
     );
     let output = std::process::Command::new(super::hotspot::powershell())
         .args(["-NoProfile", "-NonInteractive", "-Command", &command])
@@ -283,5 +285,16 @@ mod tests {
         assert_eq!(latest_profile_report(&catalog, &old)["tested_at"], 5.0);
         let other = json!({"active": ["proton", "JP"]});
         assert_eq!(latest_profile_report(&other, &manual), json!({}));
+    }
+
+    #[test]
+    #[ignore = "needs a physical network with a gateway"]
+    fn live_network_identity_is_complete_and_quick() {
+        let started = std::time::Instant::now();
+        let identity = network_identity().unwrap();
+        println!("{:.1}s", started.elapsed().as_secs_f64());
+        for key in ["adapter", "gateway", "address"] {
+            assert!(identity[key].as_str().is_some_and(|value| !value.is_empty()), "{key}");
+        }
     }
 }

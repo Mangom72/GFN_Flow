@@ -12,7 +12,7 @@ use crate::tools::vpn_servers::{direct_connection_is_fastest, latest_profile_rep
 const PROFILES_INFO: &str = "Pick a provider and country, then import its WireGuard .conf file (Get a WireGuard file shows where to download it). Use profile makes it the VPN that the VPN button and shortcut connect to.";
 const BOOT_INFO: &str = "The VPN service connects with the selected profile when Windows starts, even if GFN Flow is closed.";
 const COMPARE_INFO: &str = "At startup, tests the NordVPN Japan servers and connects to the fastest one. If testing fails, it keeps the current server.";
-const TEST_INFO: &str = "Tests the GFN connection route through Tokyo and Osaka VPN servers. Measures TCP latency, variation and failed connections; this is not a streaming bandwidth or packet-loss test. The game stream keeps its current route. The best server is saved for your next VPN connection. Includes a direct connection test. If direct is fastest, VPN disconnects 10 seconds after game detection. Automatic disconnect requires a result from the same network within 24 hours. Server testing may briefly increase latency or interrupt the game.";
+const TEST_INFO: &str = "Tests the GFN connection route through Tokyo and Osaka VPN servers. Measures TCP latency, variation and failed connections; this is not a streaming bandwidth or packet-loss test. The game stream keeps its current route. The best server is saved for your next VPN connection. Includes a direct connection test. If direct is fastest, VPN disconnects 10 seconds after game detection. Automatic disconnect requires a result from the same network within 24 hours. Server testing may briefly increase latency or interrupt the game. If the VPN is on, it turns off during the test and then reconnects.";
 
 #[derive(Default)]
 pub struct State {
@@ -237,7 +237,7 @@ impl State {
                 muted(ui, page.tr("May interrupt gameplay"));
             })
             .response
-            .on_hover_text(page.tr("Server testing may briefly increase latency or interrupt the game."));
+            .on_hover_text(page.tr("Server testing may briefly increase latency or interrupt the game. If the VPN is on, it turns off during the test and then reconnects."));
         }
         let state = page.m.vpn_panel.test.clone();
         let report = if benchmark { latest_profile_report(catalog.unwrap_or(&Value::Null), &page.m.vpn_panel.report) } else { json!({}) };

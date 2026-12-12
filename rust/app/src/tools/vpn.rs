@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gfn_core::{Result, bail};
 use gfn_windows::wide;
@@ -24,6 +24,7 @@ const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
 const ERROR_PIPE_BUSY: i32 = 231;
 
 static TOGGLING: AtomicBool = AtomicBool::new(false);
+static SCANNING: AtomicBool = AtomicBool::new(false);
 /// Serializes profile changes and connection changes (the Python app's vpn_lock).
 pub static OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const FRAME_LIMIT: usize = 32768;
@@ -160,9 +161,52 @@ pub enum Scan {
     Cancelled,
 }
 
-/// The service's server comparison, with progress (stage, index, total, server, rows). A watcher
-/// asks the service to cancel when `cancel` returns true.
-pub fn scan(mut progress: impl FnMut(&Value), cancel: impl Fn() -> bool + Send + 'static) -> Result<Scan> {
+/// The server comparison, with the VPN off while it runs. The probe tunnel uses the profile's own
+/// address (NordVPN gives every profile 10.5.0.2) and Windows refuses that address on a second
+/// live tunnel, so with the VPN on the probe dies with "The object already exists".
+pub fn scan(progress: impl FnMut(&Value), cancel: impl Fn() -> bool + Send + 'static) -> Result<Scan> {
+    if cancel() {
+        return Ok(Scan::Cancelled);
+    }
+    SCANNING.store(true, Ordering::SeqCst);
+    let result = while_disconnected(status, set_connected, || compare(progress, cancel), Duration::from_secs(2));
+    SCANNING.store(false, Ordering::SeqCst);
+    result
+}
+
+/// Wait for a cancelled comparison to put the VPN back, so quitting cannot leave it off.
+pub fn wait_for_scan(limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while SCANNING.load(Ordering::SeqCst) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Run `work` with the VPN off. A VPN that was on is connected again however `work` ends; one that
+/// was off stays off.
+fn while_disconnected<T>(
+    status: impl Fn() -> Option<bool>,
+    set: impl Fn(bool) -> Result<()>,
+    work: impl FnOnce() -> Result<T>,
+    retry: Duration,
+) -> Result<T> {
+    if status() != Some(true) {
+        return work();
+    }
+    let result = set(false).and_then(|()| work());
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(retry);
+        }
+        if set(true).is_ok() {
+            return result;
+        }
+    }
+    bail!("Could not restore the previous VPN connection.")
+}
+
+/// One comparison by the service. A watcher asks it to cancel when `cancel` returns true.
+fn compare(mut progress: impl FnMut(&Value), cancel: impl Fn() -> bool + Send + 'static) -> Result<Scan> {
     if cancel() {
         return Ok(Scan::Cancelled);
     }
@@ -259,4 +303,82 @@ pub fn toggle() -> Result<bool> {
     })();
     TOGGLING.store(false, Ordering::SeqCst);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gfn_core::Error;
+    use std::cell::{Cell, RefCell};
+
+    /// Runs a comparison against a pretend VPN. Returns the outcome, the calls and the final state.
+    fn run(on: bool, failed_connects: u32, work: Result<u8>) -> (Result<u8>, Vec<&'static str>, bool) {
+        let (vpn, failures, calls) = (Cell::new(on), Cell::new(failed_connects), RefCell::new(Vec::new()));
+        let result = while_disconnected(
+            || Some(vpn.get()),
+            |connect| {
+                calls.borrow_mut().push(if connect { "on" } else { "off" });
+                if connect && failures.get() > 0 {
+                    failures.set(failures.get() - 1);
+                    bail!("busy");
+                }
+                vpn.set(connect);
+                Ok(())
+            },
+            || {
+                assert!(!vpn.get(), "the probe tunnel cannot share the VPN's address");
+                calls.borrow_mut().push("compare");
+                work
+            },
+            Duration::ZERO,
+        );
+        (result, calls.into_inner(), vpn.get())
+    }
+
+    #[test]
+    fn comparison_runs_with_the_vpn_off_and_restores_it() {
+        let (result, calls, on) = run(true, 0, Ok(1));
+        assert_eq!((result.unwrap(), calls, on), (1, vec!["off", "compare", "on"], true));
+        let (result, _, on) = run(true, 0, Err(Error::msg("failed")));
+        assert_eq!((result.unwrap_err().to_string().as_str(), on), ("failed", true));
+        let (result, _, on) = run(true, 2, Ok(1));
+        assert!(result.is_ok() && on);
+        let (result, calls, on) = run(false, 0, Ok(1));
+        assert_eq!((result.unwrap(), calls, on), (1, vec!["compare"], false));
+    }
+
+    #[test]
+    fn a_vpn_that_stays_off_is_reported() {
+        let (result, calls, on) = run(true, 3, Ok(1));
+        assert_eq!(result.unwrap_err().to_string(), "Could not restore the previous VPN connection.");
+        assert_eq!((calls, on), (vec!["off", "compare", "on", "on", "on"], false));
+    }
+
+    /// Against the installed service: start a comparison with the VPN on, cancel it after two VPN
+    /// servers (nothing is saved), and check the VPN came back.
+    #[test]
+    #[ignore = "briefly disconnects the real VPN"]
+    fn live_comparison_with_the_vpn_on() {
+        assert_eq!(status(), Some(true), "connect the VPN first");
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (seen, flag) = (RefCell::new(Vec::new()), stop.clone());
+        let started = Instant::now();
+        let result = scan(
+            |values| {
+                println!("{:5.1}s {} {}/{}", started.elapsed().as_secs_f64(), values[0], values[1], values[2]);
+                *seen.borrow_mut() = values[4].as_array().cloned().unwrap_or_default();
+                if seen.borrow().len() >= 3 {
+                    stop.store(true, Ordering::SeqCst);
+                }
+            },
+            move || flag.load(Ordering::SeqCst),
+        );
+        for row in seen.borrow().iter() {
+            println!("{} failures={} latency={} error={}", row["kind"], row["failures"], row["latency"], row["error"]);
+        }
+        assert!(matches!(result, Ok(Scan::Cancelled)), "{:?}", result.err().map(|e| e.to_string()));
+        assert!(seen.borrow().len() >= 3);
+        println!("{:5.1}s done", started.elapsed().as_secs_f64());
+        assert_eq!(status(), Some(true));
+    }
 }
