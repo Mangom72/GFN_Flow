@@ -1,6 +1,5 @@
-//! The GTK app's look, ported to egui: the tokens of ui_tokens.json, the button / entry /
-//! checkbox rules of ui_theme.py, Pretendard at the weights the CSS asks for, and the Adwaita
-//! symbolic icons the GTK buttons showed.
+//! The app's look: colours, the button, entry and checkbox styles, Pretendard and
+//! the Adwaita symbolic icons. It follows the earlier GTK version.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,7 +29,7 @@ const ON_ACCENT: Color32 = Color32::from_rgb(0x20, 0x20, 0x27);
 const DANGER_HOVER: Color32 = Color32::from_rgb(0x42, 0x2a, 0x30);
 const CHECK_BORDER: Color32 = Color32::from_rgb(0x69, 0x69, 0x73);
 
-/// Button classes, as in ui_theme.py.
+/// Button classes.
 pub const PRIMARY: &str = "primary";
 pub const DANGER_CLASS: &str = "danger";
 pub const TOOL_ACTIVE: &str = "tool-active";
@@ -64,7 +63,7 @@ fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let windows = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
     // One font covers Latin and Hangul; egui's own fonts stay as symbol fallbacks.
-    let candidates = [asset("PretendardVariable.ttf"), asset("NotoSansKR.ttf"), Some(windows.join(r"Fonts\malgun.ttf"))];
+    let candidates = [asset("PretendardVariable.ttf"), Some(windows.join(r"Fonts\malgun.ttf"))];
     let Some(bytes) = candidates.into_iter().flatten().find_map(|path| std::fs::read(path).ok()) else {
         return fonts;
     };

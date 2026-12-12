@@ -1,4 +1,4 @@
-//! Template matching for visual workflows, as the Python app's visual_images.py: the game
+//! Template matching for visual workflows: the game
 //! capture is scaled to the workflow's reference size, then searched for the template by RGB
 //! RMS distance. The cross term comes from FFTs, so memory stays bounded.
 

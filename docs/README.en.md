@@ -3,12 +3,12 @@
 
 <p align="center">
   <strong>Per-game macros and logins, one key away.</strong><br>
-  A GeForce NOW desktop utility for Windows and Linux
+  A GeForce NOW desktop utility for Windows
 </p>
 
 <p align="center">
   <a href="https://github.com/Mangom72/GFN_Flow/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Mangom72/GFN_Flow?style=flat-square&color=b9b2ef"></a>
-  <a href="https://github.com/Mangom72/GFN_Flow/actions/workflows/linux-smoke.yml"><img alt="Linux GTK checks" src="https://github.com/Mangom72/GFN_Flow/actions/workflows/linux-smoke.yml/badge.svg"></a>
+  <a href="https://github.com/Mangom72/GFN_Flow/actions/workflows/windows.yml"><img alt="Windows checks" src="https://github.com/Mangom72/GFN_Flow/actions/workflows/windows.yml/badge.svg"></a>
   <a href="../LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8cc8aa?style=flat-square"></a>
 </p>
 
@@ -24,7 +24,7 @@
   <img src="images/studio.png" alt="The Macro Studio library with login and normal macros grouped by game" width="860">
 </p>
 
-<p align="center"><sub>Actual app screens with sample data. The screenshots use the Korean interface; English is available in Settings. A fresh install has no saved games, accounts, or macros.</sub></p>
+<p align="center"><sub>App screens with sample data, taken in an earlier version, so details may differ slightly. The screenshots use the Korean interface; English is available in Settings. A fresh install has no saved games, accounts, or macros.</sub></p>
 
 Playing through GeForce NOW (GFN) often means repeating the same sign-in and menu steps every session. GFN Flow recognizes the GFN game you are running and shows only the macros you made for it. Record or edit a macro, then press **F9** in the game to run or stop it.
 
@@ -37,29 +37,30 @@ Playing through GeForce NOW (GFN) often means repeating the same sign-in and men
 | **Multiple accounts** | Reuse one login macro with different accounts. An account picker appears only when there are two or more. |
 | **Visual workflows** | When a chosen image appears on the game screen, click it, press a key, or run a macro. |
 | **Anti-AFK** | Moves the mouse slightly at intervals so GFN does not disconnect you for inactivity. |
-| **VPN profiles** | On Windows, save WireGuard profiles by provider and country and toggle the active one with F10. |
+| **VPN profiles** | Save WireGuard profiles by provider and country and toggle the active one with F10. |
 | **Game detection** | Review detected games and send the ones you never want detected to the blacklist. |
 
 Hover any ⓘ in Settings for a short explanation of how that option works. The interface comes in English and Korean, in three widget sizes.
 
 ## Requirements
 
-- **Windows x64**: the [MSYS2](https://www.msys2.org/) UCRT64 runtime (GTK 3, PyGObject, and others). The install guide lists the packages.
-- **Linux**: Hyprland, GTK 3, `gtk-layer-shell`, `ydotool`, and Secret Service. Recording needs `python-libevdev`.
-- The GeForce NOW app. For VPN profiles on Windows, also install [WireGuard for Windows](https://www.wireguard.com/install/).
+- **Windows 10 or 11 (x64)**. No separate runtime is needed.
+- The GeForce NOW app. For VPN profiles, also install [WireGuard for Windows](https://www.wireguard.com/install/).
 
 ## Install
 
+> Releases up to 0.3.0 are the earlier Python version, which needs MSYS2. Until the next release, [install from source](INSTALL.en.md#install-from-source).
+
 1. Download the ZIP from the [latest release](https://github.com/Mangom72/GFN_Flow/releases/latest) and extract it.
-2. On Windows, install the MSYS2 packages, then run in PowerShell:
+2. Open PowerShell in the extracted folder and run:
 
    ```powershell
-   .\Install-Windows.ps1 -MsysRoot C:\msys64 -StartOnSignIn
+   .\Install-Windows.ps1 -StartOnSignIn
    ```
 
 3. Open **GFN Flow** from Start.
 
-See the [installation guide](INSTALL.en.md) for Linux, the VPN service, and verifying the download.
+See the [installation guide](INSTALL.en.md) for the VPN service and verifying the download.
 
 ## Quick start
 
@@ -106,9 +107,9 @@ Create them in Macro Studio's **Visual Workflows** tab. Capture something that a
 
 ### Anti-AFK
 
-GFN disconnects after about eight idle minutes. Turn on the anti-AFK button in the F9 popup's toolbar to move the mouse slightly at intervals (every five minutes on Windows). It waits while you are playing. On Windows, **Settings → Anti-AFK → Keep GFN alive** sets how far it may go. **Always** switches to GFN for about a second even when it is behind other windows or on another virtual desktop, then switches back. **Not on another desktop** only switches to GFN on the desktop you are using. **Only while GFN is in front** never switches. The widget follows you to whichever desktop you are on.
+GFN disconnects after about eight idle minutes. Turn on the anti-AFK button in the F9 popup's toolbar to move the mouse slightly at intervals (every five minutes). It waits while you are playing. **Settings → Anti-AFK → Keep GFN alive** sets how far it may go. **Always** switches to GFN for about a second even when it is behind other windows or on another virtual desktop, then switches back. **Not on another desktop** only switches to GFN on the desktop you are using. **Only while GFN is in front** never switches. The widget follows you to whichever desktop you are on.
 
-### VPN (Windows, optional)
+### VPN (optional)
 
 Import a single-server WireGuard `.conf` from **NordVPN, Proton VPN Free or Plus, Mullvad, or Surfshark**. In **Settings → VPN**, choose a provider and country, select **Import .conf**, then **Use profile** to assign it to F10. Only GFN routes use the VPN; the default internet route stays in place.
 
@@ -119,7 +120,7 @@ Import a single-server WireGuard `.conf` from **NordVPN, Proton VPN Free or Plus
   <img src="images/vpn.png" alt="VPN provider, country, and active profile settings" width="390">
 </p>
 
-WireGuard and the GFN Flow VPN service need administrator access only for the first installation. Profile changes and F10 then run as a regular user. **Connect VPN after restart** connects the selected profile when Windows starts, before the app opens. See [VPN setup](INSTALL.en.md#windows-vpn-optional). Linux uses the existing NetworkManager-based Japan VPN setup.
+WireGuard and the GFN Flow VPN service need administrator access only for the first installation. Profile changes and F10 then run as a regular user. **Connect VPN after restart** connects the selected profile when Windows starts, before the app opens. See [VPN setup](INSTALL.en.md#vpn-optional).
 
 </details>
 
@@ -138,7 +139,7 @@ GFN Flow remembers each game it detects so you can choose it for macros. In **Se
 | <kbd>Ctrl</kbd> + <kbd>N</kbd> / <kbd>S</kbd> / <kbd>F</kbd> | New macro / save / search |
 | <kbd>Esc</kbd> | Go back |
 
-On Windows, change F9, F10, F12 and the anti-AFK toggle in **Settings → Shortcuts** to any F1–F12 key with optional Ctrl, Alt, or Shift. Every shortcut except F9 can be cleared to leave it unassigned.
+Change F9, F10, F12 and the anti-AFK toggle in **Settings → Shortcuts** to any F1–F12 key with optional Ctrl, Alt, or Shift. Every shortcut except F9 can be cleared to leave it unassigned.
 
 Each macro can have its own key too. In Macro Studio, open a macro's settings, select **Shortcut** and press a key: it then runs that macro while its game is the focused GFN window. Keys must differ within one game but may repeat across games, and app shortcuts from Settings cannot be used.
 
@@ -157,7 +158,7 @@ Turn off **Page animations** for instant switching. [View the editor screenshot]
 
 ## Privacy and security
 
-- Account IDs and passwords are stored in Windows Credential Manager or Linux Secret Service. A saved password is never shown in the editor again.
+- Account IDs and passwords are stored in Windows Credential Manager. A saved password is never shown in the editor again.
 - Macro exports omit account names, extra account profiles, and passwords. **Type text** actions are exported as written, so put sign-in details in the saved-credential actions.
 - The recording notice masks letter keys in its last-action line. Recorded input stays in memory until you save.
 - VPN `.conf` files contain private keys. Do not post them in public repositories or issues.
@@ -167,7 +168,7 @@ Turn off **Page animations** for instant switching. [View the editor screenshot]
 <details>
 <summary><strong>F9 does not open the popup</strong></summary>
 
-Check **Settings → F9 behavior → Open the picker**. With "When a GFN game is running", the popup opens only after a game is detected. If you changed the key on Windows, check **Settings → Shortcuts**. Blacklisted games are not detected.
+Check **Settings → F9 behavior → Open the picker**. With "When a GFN game is running", the popup opens only after a game is detected. If you changed the key, check **Settings → Shortcuts**. Blacklisted games are not detected.
 </details>
 
 <details>
@@ -188,17 +189,25 @@ Positions can shift when the game resolution or window size changes. With the ga
 The active profile cannot change while connected. Disconnect with F10 first, then select **Use profile**.
 </details>
 
-If the problem persists, open an [issue](https://github.com/Mangom72/GFN_Flow/issues) with the symptoms, your OS, and the app version. Make sure logs and screenshots show no account details or VPN keys.
+If the problem persists, open an [issue](https://github.com/Mangom72/GFN_Flow/issues) with the symptoms, your Windows version, and the app version. Make sure logs and screenshots show no account details or VPN keys.
 
 ## Development
 
-GFN Flow is written in Python 3 with GTK 3 (PyGObject). On Windows, run the tests with the MSYS2 UCRT64 Python:
+GFN Flow is written in Rust with egui. The source is in `rust`.
+
+| Folder | Contents |
+| --- | --- |
+| `core` | Settings, macro library, game detection, playback, image matching |
+| `windows` | Input, shortcuts, tray, widgets, credentials |
+| `vpn` | VPN profiles, server comparison, the `GFNFlowVpn` service |
+| `app` | The interface and overall behavior |
 
 ```powershell
-python -m unittest discover -s tests
+.\rust\cargo.ps1 test
+.\rust\cargo.ps1 build --release
 ```
 
-Some tests are Linux-only and fail or skip on Windows. Render UI previews with `python ui_qa.py` and README images with `python tools/capture_readme.py`. See the [development notes](../README-development.md) and [UI design notes](../UI_DESIGN.md) for internals.
+[`rust/cargo.ps1`](../rust/cargo.ps1) lists the tools you need. `.\tools\Build-Release.ps1 -Version x.y.z` builds the release ZIP. The earlier Python version and its Linux support remain in the history up to [commit 3cfc532](https://github.com/Mangom72/GFN_Flow/tree/3cfc5320eeb8e6639d87b39205c36c24a5b875e4).
 
 Bug reports and suggestions are welcome in [issues](https://github.com/Mangom72/GFN_Flow/issues).
 

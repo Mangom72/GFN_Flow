@@ -1,5 +1,4 @@
-//! The macro editor (macro_manager.edit): Settings and Actions tabs, the typed action inputs of
-//! macro_inputs.py, the game chooser, recording setup and Save.
+//! The macro editor: Settings and Actions tabs, the typed action inputs, the game chooser, recording setup and Save.
 
 use eframe::egui::{self, RichText};
 use egui::class::HasClasses as _;

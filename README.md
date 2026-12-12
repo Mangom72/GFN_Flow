@@ -3,12 +3,12 @@
 
 <p align="center">
   <strong>게임별 매크로와 로그인을, F9 하나로.</strong><br>
-  GeForce NOW를 위한 Windows · Linux 데스크톱 유틸리티
+  GeForce NOW를 위한 Windows 데스크톱 유틸리티
 </p>
 
 <p align="center">
   <a href="https://github.com/Mangom72/GFN_Flow/releases/latest"><img alt="최신 릴리스" src="https://img.shields.io/github/v/release/Mangom72/GFN_Flow?style=flat-square&color=b9b2ef"></a>
-  <a href="https://github.com/Mangom72/GFN_Flow/actions/workflows/linux-smoke.yml"><img alt="Linux GTK 검사 상태" src="https://github.com/Mangom72/GFN_Flow/actions/workflows/linux-smoke.yml/badge.svg"></a>
+  <a href="https://github.com/Mangom72/GFN_Flow/actions/workflows/windows.yml"><img alt="Windows 검사 상태" src="https://github.com/Mangom72/GFN_Flow/actions/workflows/windows.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT 라이선스" src="https://img.shields.io/badge/license-MIT-8cc8aa?style=flat-square"></a>
 </p>
 
@@ -24,7 +24,7 @@
   <img src="docs/images/studio.png" alt="매크로 스튜디오 라이브러리에 게임별 로그인 매크로와 일반 매크로가 정리된 화면" width="860">
 </p>
 
-<p align="center"><sub>가상 데이터로 촬영한 실제 앱 화면입니다. 새로 설치하면 게임·계정·매크로가 비어 있습니다.</sub></p>
+<p align="center"><sub>가상 데이터로 촬영한 앱 화면입니다. 이전 버전에서 찍어 세부 모양은 조금 다를 수 있습니다. 새로 설치하면 게임·계정·매크로가 비어 있습니다.</sub></p>
 
 GeForce NOW(GFN)로 게임을 하다 보면 같은 로그인, 같은 메뉴 조작을 매번 반복하게 됩니다. GFN Flow는 지금 실행 중인 GFN 게임을 알아보고, 그 게임에 맞춰 둔 매크로만 골라서 보여줍니다. 매크로는 직접 녹화하거나 편집할 수 있고, 게임 화면에서 **F9** 한 번으로 실행하고 중지합니다.
 
@@ -37,29 +37,30 @@ GeForce NOW(GFN)로 게임을 하다 보면 같은 로그인, 같은 메뉴 조�
 | **여러 계정** | 로그인 매크로 하나로 계정만 바꿔 씁니다. 계정이 둘 이상일 때만 고르는 창이 뜹니다. |
 | **화면 인식 워크플로** | 지정한 이미지가 게임 화면에 나타나면 클릭·키 입력·매크로 실행으로 이어갑니다. |
 | **자리 비움 방지** | 입력이 없으면 GFN이 연결을 끊는 것을 막기 위해 주기적으로 마우스를 살짝 움직입니다. |
-| **VPN 프로필** | Windows에서 제공업체·국가별 WireGuard 설정을 저장하고 F10으로 연결·해제합니다. |
+| **VPN 프로필** | 제공업체·국가별 WireGuard 설정을 저장하고 F10으로 연결·해제합니다. |
 | **게임 인식 관리** | 인식된 게임 목록을 보고, 인식하지 않을 게임은 블랙리스트로 보냅니다. |
 
 설정 항목마다 ⓘ에 마우스를 올리면 동작 방식이 나옵니다. 한국어·영어 화면과 세 가지 위젯 크기를 지원합니다.
 
 ## 요구 사항
 
-- **Windows x64**: [MSYS2](https://www.msys2.org/) UCRT64 런타임(GTK 3, PyGObject 등). 설치 가이드에 패키지 목록이 있습니다.
-- **Linux**: Hyprland, GTK 3, `gtk-layer-shell`, `ydotool`, Secret Service. 녹화에는 `python-libevdev`가 필요합니다.
-- GeForce NOW 앱. VPN 기능을 쓰려면 Windows에서 [WireGuard for Windows](https://www.wireguard.com/install/)도 설치합니다.
+- **Windows 10 · 11 (x64)**. 별도 런타임은 필요 없습니다.
+- GeForce NOW 앱. VPN 기능을 쓰려면 [WireGuard for Windows](https://www.wireguard.com/install/)도 설치합니다.
 
 ## 설치
 
+> 0.3.0까지의 릴리스는 MSYS2가 필요한 이전 Python 버전입니다. 다음 릴리스가 나오기 전에는 [소스에서 설치](docs/INSTALL.md#소스에서-설치)하십시오.
+
 1. [최신 릴리스](https://github.com/Mangom72/GFN_Flow/releases/latest)에서 ZIP을 받아 압축을 풉니다.
-2. Windows는 MSYS2 패키지를 설치한 뒤 PowerShell에서 실행합니다.
+2. 압축을 푼 폴더에서 PowerShell을 열고 실행합니다.
 
    ```powershell
-   .\Install-Windows.ps1 -MsysRoot C:\msys64 -StartOnSignIn
+   .\Install-Windows.ps1 -StartOnSignIn
    ```
 
 3. 시작 메뉴에서 **GFN Flow**를 엽니다.
 
-Linux 설치, VPN 서비스 설치, 다운로드 검증은 [설치 가이드](docs/INSTALL.md)를 참고하십시오.
+VPN 서비스 설치와 다운로드 검증은 [설치 가이드](docs/INSTALL.md)를 참고하십시오.
 
 ## 빠른 시작
 
@@ -106,9 +107,9 @@ Linux 설치, VPN 서비스 설치, 다운로드 검증은 [설치 가이드](do
 
 ### 자리 비움 방지
 
-GFN은 약 8분 동안 입력이 없으면 연결을 끊습니다. F9 팝업 아래쪽 도구 모음의 자리 비움 방지 버튼을 켜면 마우스를 주기적으로 살짝 움직이고(Windows는 5분마다), 직접 플레이 중일 때는 기다립니다. Windows에서는 **설정 → 자리 비움 방지 → GFN 연결 유지**에서 범위를 고릅니다. **항상**은 GFN이 다른 창 뒤나 다른 가상 데스크톱에 있어도 1초쯤 그쪽으로 전환해 움직인 뒤 돌아오고, **다른 데스크톱에서는 안 함**은 지금 데스크톱의 GFN만, **GFN이 앞에 있을 때만**은 전환하지 않습니다. 위젯은 어느 데스크톱으로 옮겨도 따라옵니다.
+GFN은 약 8분 동안 입력이 없으면 연결을 끊습니다. F9 팝업 아래쪽 도구 모음의 자리 비움 방지 버튼을 켜면 마우스를 주기적으로 살짝 움직이고(5분마다), 직접 플레이 중일 때는 기다립니다. **설정 → 자리 비움 방지 → GFN 연결 유지**에서 범위를 고릅니다. **항상**은 GFN이 다른 창 뒤나 다른 가상 데스크톱에 있어도 1초쯤 그쪽으로 전환해 움직인 뒤 돌아오고, **다른 데스크톱에서는 안 함**은 지금 데스크톱의 GFN만, **GFN이 앞에 있을 때만**은 전환하지 않습니다. 위젯은 어느 데스크톱으로 옮겨도 따라옵니다.
 
-### VPN (Windows, 선택 사항)
+### VPN (선택 사항)
 
 **NordVPN · Proton VPN Free/Plus · Mullvad · Surfshark**에서 받은 단일 서버 WireGuard `.conf`를 등록합니다. **설정 → VPN**에서 제공업체와 국가를 고르고 **.conf 가져오기** → **이 프로필 사용**을 누르면 F10이 그 프로필로 연결합니다. GFN 경로만 VPN으로 보내고 일반 인터넷 경로는 그대로 둡니다.
 
@@ -119,7 +120,7 @@ GFN은 약 8분 동안 입력이 없으면 연결을 끊습니다. F9 팝업 아
   <img src="docs/images/vpn.png" alt="VPN 제공업체와 국가, 사용할 프로필을 설정하는 화면" width="390">
 </p>
 
-WireGuard와 전용 VPN 서비스를 처음 설치할 때만 관리자 권한이 필요합니다. 이후 프로필 등록·변경과 F10 연결은 일반 권한으로 동작합니다. **재부팅 후 VPN 자동 연결**을 켜면 앱을 열기 전에도 Windows 시작 시 선택한 프로필에 연결합니다. 자세한 절차는 [Windows VPN 설치 가이드](docs/INSTALL.md#windows-vpn-선택-사항)에 있습니다. Linux는 기존 NetworkManager 기반 일본 VPN 설정을 사용합니다.
+WireGuard와 전용 VPN 서비스를 처음 설치할 때만 관리자 권한이 필요합니다. 이후 프로필 등록·변경과 F10 연결은 일반 권한으로 동작합니다. **재부팅 후 VPN 자동 연결**을 켜면 앱을 열기 전에도 Windows 시작 시 선택한 프로필에 연결합니다. 자세한 절차는 [VPN 설치 가이드](docs/INSTALL.md#vpn-선택-사항)에 있습니다.
 
 </details>
 
@@ -138,7 +139,7 @@ GFN Flow는 인식한 게임을 기억해 두었다가 매크로의 게임으로
 | <kbd>Ctrl</kbd> + <kbd>N</kbd> / <kbd>S</kbd> / <kbd>F</kbd> | 새 매크로 / 저장 / 검색 |
 | <kbd>Esc</kbd> | 이전 화면으로 |
 
-Windows에서는 **설정 → 단축키**에서 F9·F10·F12와 자리 비움 방지 켜기·끄기를 F1–F12와 Ctrl·Alt·Shift 조합으로 바꿀 수 있습니다. F9를 뺀 나머지는 지워서 미지정으로 둘 수 있습니다.
+**설정 → 단축키**에서 F9·F10·F12와 자리 비움 방지 켜기·끄기를 F1–F12와 Ctrl·Alt·Shift 조합으로 바꿀 수 있습니다. F9를 뺀 나머지는 지워서 미지정으로 둘 수 있습니다.
 
 매크로마다 단축키도 줄 수 있습니다. 매크로 스튜디오의 매크로 설정에서 **단축키**를 누르고 키를 누르면, GFN에서 그 게임 창이 앞에 있을 때 그 키로 매크로가 실행됩니다. 같은 게임 안에서는 키가 겹칠 수 없고 다른 게임과는 겹쳐도 됩니다. 설정의 앱 단축키로 쓰는 키는 고를 수 없습니다.
 
@@ -157,7 +158,7 @@ Windows에서는 **설정 → 단축키**에서 F9·F10·F12와 자리 비움 �
 
 ## 개인정보와 보안
 
-- 아이디와 비밀번호는 Windows 자격 증명 관리자 또는 Linux Secret Service에 저장합니다. 저장한 비밀번호는 편집기에 다시 표시되지 않습니다.
+- 아이디와 비밀번호는 Windows 자격 증명 관리자에 저장합니다. 저장한 비밀번호는 편집기에 다시 표시되지 않습니다.
 - 매크로 내보내기에는 계정 이름, 추가 계정 프로필, 비밀번호가 들어가지 않습니다. 단 **텍스트 입력** 동작의 내용은 그대로 들어가므로 로그인 정보는 저장된 계정·비밀번호 동작으로 넣으십시오.
 - 녹화 중 화면에 표시되는 최근 동작에서 글자 키는 가려집니다. 녹화 내용은 저장하기 전까지 메모리에만 있습니다.
 - VPN `.conf` 파일에는 개인 키가 있습니다. 공개 저장소나 이슈에 올리지 마십시오.
@@ -167,7 +168,7 @@ Windows에서는 **설정 → 단축키**에서 F9·F10·F12와 자리 비움 �
 <details>
 <summary><strong>F9를 눌러도 팝업이 뜨지 않습니다</strong></summary>
 
-**설정 → F9 동작 → F9로 목록 열기 조건**을 확인하십시오. "GFN 게임 실행 중"이면 게임이 인식된 뒤에만 열립니다. Windows에서 F9를 다른 키로 바꿨다면 **설정 → 단축키**에서 확인할 수 있습니다. 블랙리스트에 있는 게임은 인식되지 않습니다.
+**설정 → F9 동작 → F9로 목록 열기 조건**을 확인하십시오. "GFN 게임 실행 중"이면 게임이 인식된 뒤에만 열립니다. F9를 다른 키로 바꿨다면 **설정 → 단축키**에서 확인할 수 있습니다. 블랙리스트에 있는 게임은 인식되지 않습니다.
 </details>
 
 <details>
@@ -188,17 +189,25 @@ Windows에서는 **설정 → 단축키**에서 F9·F10·F12와 자리 비움 �
 연결된 상태에서는 활성 프로필을 바꿀 수 없습니다. F10으로 먼저 연결을 끊고 **이 프로필 사용**을 누르십시오.
 </details>
 
-해결되지 않으면 [이슈](https://github.com/Mangom72/GFN_Flow/issues)에 증상과 OS, 앱 버전을 남겨 주십시오. 로그나 스크린샷에 계정 정보나 VPN 키가 보이지 않는지 확인해 주십시오.
+해결되지 않으면 [이슈](https://github.com/Mangom72/GFN_Flow/issues)에 증상과 Windows 버전, 앱 버전을 남겨 주십시오. 로그나 스크린샷에 계정 정보나 VPN 키가 보이지 않는지 확인해 주십시오.
 
 ## 개발
 
-Python 3와 GTK 3(PyGObject)로 만들었습니다. Windows에서는 MSYS2 UCRT64의 Python으로 테스트를 실행합니다.
+Rust와 egui로 만들었습니다. 소스는 `rust` 폴더에 있습니다.
+
+| 폴더 | 내용 |
+| --- | --- |
+| `core` | 설정, 매크로 라이브러리, 게임 인식, 재생, 이미지 비교 |
+| `windows` | 입력, 단축키, 트레이, 위젯, 자격 증명 |
+| `vpn` | VPN 프로필, 서버 비교, `GFNFlowVpn` 서비스 |
+| `app` | 화면과 전체 동작 |
 
 ```powershell
-python -m unittest discover -s tests
+.\rust\cargo.ps1 test
+.\rust\cargo.ps1 build --release
 ```
 
-일부 테스트는 Linux 전용이라 Windows에서는 실패하거나 건너뜁니다. 화면 미리보기는 `python ui_qa.py`, README 이미지는 `python tools/capture_readme.py`로 다시 만듭니다. 구조와 동작 세부 사항은 [개발 문서](README-development.md)와 [UI 설계 문서](UI_DESIGN.md)에 있습니다.
+[`rust/cargo.ps1`](rust/cargo.ps1)에 필요한 도구가 적혀 있습니다. 배포용 ZIP은 `.\tools\Build-Release.ps1 -Version x.y.z`로 만듭니다. Python으로 만든 이전 버전과 Linux 지원은 [커밋 3cfc532](https://github.com/Mangom72/GFN_Flow/tree/3cfc5320eeb8e6639d87b39205c36c24a5b875e4)까지의 기록에 남아 있습니다.
 
 버그 제보와 제안은 [이슈](https://github.com/Mangom72/GFN_Flow/issues)로 받습니다.
 

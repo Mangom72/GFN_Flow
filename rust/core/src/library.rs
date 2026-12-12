@@ -1,5 +1,5 @@
-//! The private, versioned macro library (library.json). Same schema and rules as the Python
-//! app's macro_library.py, so either app can open the other's file.
+//! The private, versioned macro library (library.json). Same schema and rules as the
+//! earlier Python version, whose files open unchanged.
 
 use std::collections::BTreeSet;
 use std::io::Write;

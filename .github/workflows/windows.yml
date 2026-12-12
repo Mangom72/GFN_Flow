@@ -1,0 +1,22 @@
+name: Windows build and tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the app font
+        run: ..\tools\Get-Font.ps1 -Destination ..\assets\fonts
+      - name: Run the tests
+        run: cargo test --locked

@@ -1,5 +1,3 @@
-__pycache__/
-*.py[cod]
 *.log
 *.ini
 *.conf
@@ -9,7 +7,6 @@ library.json*
 history.json
 profiles.json
 settings.json
-ui-previews/
 preview-*.png
 assets/fonts/*.ttf
 /rust/target/

@@ -1,50 +1,61 @@
+# Install or update GFN Flow for the current user. No administrator rights are needed.
+#
+#   .\Install-Windows.ps1                  from a release ZIP, or built from this source
+#   .\Install-Windows.ps1 -StartOnSignIn   also start it with Windows
+#   .\Install-Windows.ps1 -Launch          open Macro Studio afterwards
+#
+# Macros, settings and accounts are kept: they live in %APPDATA% and the Windows credential store.
 param(
-    [string]$MsysRoot,
     [switch]$StartOnSignIn,
-    [switch]$Launch
+    [switch]$Launch,
+    [switch]$NoBuild
 )
 
 $ErrorActionPreference = 'Stop'
-if (!$MsysRoot) {
-    $MsysRoot = @("$env:LOCALAPPDATA\MacroStudioRuntime\msys64", 'C:\msys64') |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_ 'ucrt64\bin\pythonw.exe') } |
-        Select-Object -First 1
-}
-if (!$MsysRoot) { throw 'Install the MSYS2 UCRT64 dependencies listed in README.md, then pass -MsysRoot.' }
-$runtime = Join-Path $MsysRoot 'ucrt64\bin'
-$python = Join-Path $runtime 'python.exe'
-$pythonw = Join-Path $runtime 'pythonw.exe'
-$env:PATH = "$runtime;$env:PATH"
-& $python -c "import gi, numpy, PIL; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk"
-if ($LASTEXITCODE -or !(Test-Path -LiteralPath $pythonw)) { throw 'The MSYS2 UCRT64 dependencies are incomplete.' }
-
+$root = $PSScriptRoot
 $install = Join-Path $env:LOCALAPPDATA 'Programs\GFNFlow'
-$app = Join-Path $install ('app-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
-[void][IO.Directory]::CreateDirectory($app)
-Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object {
-    $_.Extension -in '.py','.pyw' -or $_.Name -in 'ui_tokens.json','ui_ko.json','windows_hotspot.ps1','LICENSE','THIRD_PARTY_NOTICES.md'
-} | Copy-Item -Destination $app
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets') -Destination $app -Recurse
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses') -Destination $app -Recurse
-[void][IO.Directory]::CreateDirectory((Join-Path $app 'login'))
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'login\gfn_login.py') -Destination (Join-Path $app 'login')
-& $python (Join-Path $PSScriptRoot 'tools\fetch_font.py') (Join-Path $app 'assets\fonts')
-if ($LASTEXITCODE) { throw 'Could not prepare the Pretendard font.' }
 
-$entry = Join-Path $app 'windows_entry.pyw'
+$exe = Join-Path $root 'gfn-flow.exe'
+if (!(Test-Path -LiteralPath $exe)) {
+    $exe = Join-Path $root 'rust\target\release\gfn-flow.exe'
+    if (!$NoBuild) {
+        & (Join-Path $root 'rust\cargo.ps1') build --release
+        if ($LASTEXITCODE) { throw 'The release build failed.' }
+    }
+    if (!(Test-Path -LiteralPath $exe)) { throw "No release build at $exe. Run without -NoBuild." }
+}
+
+$app = Join-Path $install ('app-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
+$earlier = @(Get-ChildItem -LiteralPath $install -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^(app|rust)-\d{8}-' })
+[void][IO.Directory]::CreateDirectory((Join-Path $app 'assets'))
+Copy-Item -LiteralPath $exe -Destination $app
+foreach ($name in 'LICENSE', 'THIRD_PARTY_NOTICES.md') { Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app }
+Copy-Item -LiteralPath (Join-Path $root 'licenses') -Destination $app -Recurse
+$cache = @(Join-Path $root 'assets\fonts') + @($earlier | ForEach-Object { Join-Path $_.FullName 'assets\fonts' })
+& (Join-Path $root 'tools\Get-Font.ps1') -Destination (Join-Path $app 'assets\fonts') -Cache $cache
+$target = Join-Path $app 'gfn-flow.exe'
+
+# Stop the running copy, also the Python version that came before this one.
+Get-CimInstance Win32_Process | Where-Object {
+    ($_.CommandLine -like '*GFNFlow*windows_entry.pyw*') -or ($_.Name -eq 'gfn-flow.exe' -and $_.ExecutablePath -like "$install\*")
+} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Seconds 1
+
 $shell = New-Object -ComObject WScript.Shell
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'GFN Flow.lnk'
 $links = @{ (Join-Path ([Environment]::GetFolderPath('Programs')) 'GFN Flow.lnk') = 'manage' }
 if ($StartOnSignIn -or (Test-Path -LiteralPath $startup)) { $links[$startup] = 'daemon' }
 foreach ($link in $links.GetEnumerator()) {
     $shortcut = $shell.CreateShortcut($link.Key)
-    $shortcut.TargetPath = $pythonw
-    $shortcut.Arguments = '-X utf8 "' + $entry + '" ' + $link.Value
+    $shortcut.TargetPath = $target
+    $shortcut.Arguments = $link.Value
     $shortcut.WorkingDirectory = $app
     $shortcut.Description = 'GFN Flow macro library'
-    $icon = Join-Path $app 'assets\gfn-flow.ico'
-    if (Test-Path -LiteralPath $icon) { $shortcut.IconLocation = "$icon,0" }
+    $shortcut.IconLocation = "$target,0"
     $shortcut.Save()
 }
-if ($Launch) { Start-Process -FilePath $pythonw -ArgumentList ('-X utf8 "' + $entry + '" manage') -WorkingDirectory $app -WindowStyle Hidden }
-Write-Output 'GFN Flow installed. Open GFN Flow from Start.'
+
+foreach ($folder in $earlier) { Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+Start-Process -FilePath $target -ArgumentList $(if ($Launch) { 'manage' } else { 'daemon' }) -WorkingDirectory $app
+Write-Output "GFN Flow installed: $app"

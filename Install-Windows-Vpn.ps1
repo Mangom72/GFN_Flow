@@ -1,79 +1,124 @@
-param([string]$OwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+# Install or update the GFN Flow VPN service. Run as administrator.
+#
+# An update keeps the profiles, settings, allowed user and a connected VPN tunnel, and puts the
+# previous program back if the new one does not start. It also replaces the earlier service that
+# ran on Python, and removes that service's Python copy.
+param(
+    [string]$OwnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value,
+    [string]$Log
+)
 
 $ErrorActionPreference = 'Stop'
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = [Security.Principal.WindowsPrincipal]::new($identity)
-if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Open PowerShell as administrator for this one-time VPN setup.'
-}
-$owner = [Security.Principal.SecurityIdentifier]::new($OwnerSid)
-if ($owner.Value -notmatch '^S-1-(5-21|12-1)-') { throw 'The allowed client must be a Windows user.' }
-$root = Join-Path $env:ProgramFiles 'GFNFlowVpn'
 $serviceName = 'GFNFlowVpn'
-if ((Test-Path -LiteralPath $root) -or (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) {
-    throw 'The GFN Flow VPN service is already installed or a previous installation needs repair.'
-}
-$wg = Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe'
-if (!(Test-Path -LiteralPath $wg -PathType Leaf)) { throw 'Install WireGuard for Windows first.' }
-$signature = Get-AuthenticodeSignature -LiteralPath $wg
-if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'WireGuard') {
-    throw 'WireGuard did not pass publisher verification.'
-}
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The Windows .NET Framework compiler is unavailable.' }
-$files = @('windows_vpn_service_worker.py','windows_vpn.py','windows_vpn_profiles.py','windows_host.py',
-           'windows_input.py','detection.py','vpn_servers.py','macro_library.py','input_activity.py','tool_status.py')
-foreach ($file in $files + @('platform\windows\VpnService.cs','login\gfn_login.py')) {
-    if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $file) -PathType Leaf)) {
-        throw "The distribution is missing $file."
-    }
-}
-
-[void][IO.Directory]::CreateDirectory($root)
-$acl = [Security.AccessControl.DirectorySecurity]::new()
-$acl.SetAccessRuleProtection($true, $false)
-$administrators = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
-$acl.SetOwner($administrators)
-foreach ($sid in 'S-1-5-18','S-1-5-32-544') {
-    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
-        [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl',
-        'ContainerInherit,ObjectInherit', 'None', 'Allow')
-    $acl.AddAccessRule($rule)
-}
-Set-Acl -LiteralPath $root -AclObject $acl
-$app = Join-Path $root 'app'
-$pythonDir = Join-Path $root 'python'
-[void][IO.Directory]::CreateDirectory((Join-Path $app 'login'))
-[void][IO.Directory]::CreateDirectory($pythonDir)
-[void][IO.Directory]::CreateDirectory((Join-Path $root 'data\MacroStudioNative\vpn'))
-
-$zip = Join-Path $root 'runtime.zip'
-Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip' -OutFile $zip
-if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159') {
-    throw 'The Python runtime checksum did not match.'
-}
-Expand-Archive -LiteralPath $zip -DestinationPath $pythonDir
-Remove-Item -LiteralPath $zip
-[IO.File]::WriteAllLines((Join-Path $pythonDir 'python314._pth'), @('python314.zip', '.', '..\app'), [Text.Encoding]::ASCII)
-foreach ($file in $files) {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $app
-}
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'login\gfn_login.py') -Destination (Join-Path $app 'login')
-$python = Join-Path $pythonDir 'python.exe'
-& $python -I -B -X utf8 -c 'import windows_vpn_service_worker'
-if ($LASTEXITCODE) { throw 'The VPN worker failed to load.' }
-[IO.File]::WriteAllText((Join-Path $root 'owner.sid'), $owner.Value, [Text.Encoding]::ASCII)
+$root = Join-Path $env:ProgramFiles 'GFNFlowVpn'
 $exe = Join-Path $root 'GFNFlowVpn.exe'
-& $compiler /nologo /platform:x64 /target:exe "/out:$exe" /reference:System.ServiceProcess.dll (Join-Path $PSScriptRoot 'platform\windows\VpnService.cs')
-if ($LASTEXITCODE) { throw 'Could not build the VPN service.' }
-foreach ($item in Get-ChildItem -LiteralPath $root -Recurse -Force) {
-    $itemAcl = Get-Acl -LiteralPath $item.FullName
-    if ($itemAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18','S-1-5-32-544') {
-        $itemAcl.SetOwner($administrators)
-        Set-Acl -LiteralPath $item.FullName -AclObject $itemAcl
+$administrators = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+
+function Write-Step([string]$Text) {
+    Write-Output $Text
+    if ($Log) { Add-Content -LiteralPath $Log -Value $Text -Encoding UTF8 }
+}
+
+function Set-Owner([string]$Path) {
+    $acl = Get-Acl -LiteralPath $Path
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18', 'S-1-5-32-544') {
+        $acl.SetOwner($administrators)
+        Set-Acl -LiteralPath $Path -AclObject $acl
     }
 }
-$service = @{Name=$serviceName; BinaryPathName=('"' + $exe + '"'); DisplayName='GFN Flow VPN'; StartupType='Automatic'}
-New-Service @service -Description 'Manages the WireGuard routes used by GFN Flow.' | Out-Null
-Start-Service -Name $serviceName
-Write-Output 'VPN service installed. Add a WireGuard profile in GFN Flow Settings.'
+
+function Start-Vpn {
+    Start-Service -Name $serviceName
+    # A service that cannot read its files stops again right away.
+    Start-Sleep -Seconds 2
+    if ((Get-Service -Name $serviceName).Status -ne 'Running') { throw 'The VPN service did not keep running.' }
+    # Only the allowed user can ask it something, so this needs the same account.
+    $allowed = [IO.File]::ReadAllText((Join-Path $root 'owner.sid')).Trim()
+    if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne $allowed) { return }
+    $rights = [IO.Pipes.PipeAccessRights]'ReadData, WriteData, Synchronize'
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'GFNFlow.Vpn.v1', $rights, 'None', 'Identification', 'None')
+    try {
+        $pipe.Connect(15000)
+        $pipe.WriteByte([byte][char]'p')
+        $answer = [IO.StreamReader]::new($pipe).ReadLine()
+    } finally { $pipe.Dispose() }
+    if ($answer -notmatch '^\{"type":\s*"done"') { throw 'The VPN service did not answer.' }
+}
+
+function Install-Vpn([string]$Source) {
+    $owner = [Security.Principal.SecurityIdentifier]::new($OwnerSid)
+    if ($owner.Value -notmatch '^S-1-(5-21|12-1)-') { throw 'The allowed client must be a Windows user.' }
+    if ((Test-Path -LiteralPath $root) -or (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) {
+        throw 'A previous installation of the GFN Flow VPN service is incomplete and needs repair.'
+    }
+    $wireguard = Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe'
+    if (!(Test-Path -LiteralPath $wireguard -PathType Leaf)) { throw 'Install WireGuard for Windows first.' }
+    $signature = Get-AuthenticodeSignature -LiteralPath $wireguard
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'WireGuard') {
+        throw 'WireGuard did not pass publisher verification.'
+    }
+
+    # Only Windows and administrators may read the profiles or change the program.
+    [void][IO.Directory]::CreateDirectory($root)
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.SetOwner($administrators)
+    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }
+    Set-Acl -LiteralPath $root -AclObject $acl
+    [void][IO.Directory]::CreateDirectory((Join-Path $root 'data\MacroStudioNative\vpn'))
+    Copy-Item -LiteralPath $Source -Destination $exe
+    [IO.File]::WriteAllText((Join-Path $root 'owner.sid'), $owner.Value, [Text.Encoding]::ASCII)
+    foreach ($item in Get-ChildItem -LiteralPath $root -Recurse -Force) { Set-Owner $item.FullName }
+    $service = @{ Name = $serviceName; BinaryPathName = ('"' + $exe + '"'); DisplayName = 'GFN Flow VPN'; StartupType = 'Automatic' }
+    New-Service @service -Description 'Manages the WireGuard routes used by GFN Flow.' | Out-Null
+    Start-Vpn
+    Write-Step 'VPN service installed. Add a WireGuard profile in GFN Flow Settings.'
+}
+
+function Update-Vpn([string]$Source) {
+    $previous = Join-Path $root 'GFNFlowVpn.previous.exe'
+    Write-Step 'Stopping the VPN service (a connected tunnel stays up).'
+    Stop-Service -Name $serviceName
+    try {
+        Copy-Item -LiteralPath $exe -Destination $previous -Force
+        Copy-Item -LiteralPath $Source -Destination $exe -Force
+        Set-Owner $exe
+        Start-Vpn
+    } catch {
+        $failure = $_
+        Write-Step "Update failed, restoring the previous program: $failure"
+        Stop-Service -Name $serviceName -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $previous) { Copy-Item -LiteralPath $previous -Destination $exe -Force }
+        Start-Service -Name $serviceName
+        throw $failure
+    }
+    Remove-Item -LiteralPath $previous -Force
+    foreach ($name in 'app', 'python', 'previous') {
+        $folder = Join-Path $root $name
+        if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+    }
+    Write-Step 'VPN service updated.'
+}
+
+try {
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Open PowerShell as administrator to set up the VPN service.'
+    }
+    $source = @('GFNFlowVpn.exe', 'rust\target\release\GFNFlowVpn.exe') | ForEach-Object { Join-Path $PSScriptRoot $_ } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$source) { throw 'GFNFlowVpn.exe is missing. Build it with .\rust\cargo.ps1 build --release.' }
+    & $source check | Out-Null
+    if ($LASTEXITCODE) { throw 'GFNFlowVpn.exe does not run on this PC.' }
+    if ((Test-Path -LiteralPath $exe) -and (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) {
+        Update-Vpn $source
+    } else {
+        Install-Vpn $source
+    }
+} catch {
+    if ($Log) { Add-Content -LiteralPath $Log -Value "ERROR: $_" -Encoding UTF8 }
+    throw
+}

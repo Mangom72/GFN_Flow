@@ -1,6 +1,6 @@
 //! Visual workflows (workflows.json beside library.json, images in visual-images/): steps that
 //! wait for an image on the game screen and then click, press a key, wait or run a macro.
-//! Same file format, rules and playback as the Python app's visual_workflows.py.
+//! The file format is the one the earlier Python version wrote.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};

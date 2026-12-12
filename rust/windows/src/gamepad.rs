@@ -1,4 +1,4 @@
-//! XInput controllers as popup navigation, as the Python app's windows_controller.py:
+//! XInput controllers as popup navigation:
 //! D-pad or left stick moves, A selects, B goes back, LB/RB switch controls. Input counts only
 //! while the popup has focus, and only after the controller has returned to neutral there,
 //! so a button held while the popup opens does nothing.

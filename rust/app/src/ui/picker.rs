@@ -1,5 +1,4 @@
-//! The F9 picker: the detected game's macros, Run, and the VPN / anti-AFK tools, laid out as
-//! the GTK picker was (auto_macro.py render()).
+//! The F9 picker: the detected game's macros, Run, and the VPN / anti-AFK tools.
 
 use eframe::egui::{self, RichText};
 use egui::class::HasClasses as _;

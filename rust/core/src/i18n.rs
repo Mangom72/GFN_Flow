@@ -1,4 +1,4 @@
-//! English UI text translated through the Python app's ui_ko.json. User text (macro names,
+//! English UI text translated through ui_ko.json. User text (macro names,
 //! game titles) is never passed through here.
 
 use std::collections::HashMap;

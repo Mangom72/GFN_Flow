@@ -127,7 +127,7 @@ fn check(name: &str, actual: &image::RgbaImage, failures: &mut Vec<String>) {
 #[test]
 #[ignore = "shows windows; run with --ignored"]
 fn pages_match_their_golden_images() {
-    assert!(manifest().join("../../assets/fonts/PretendardVariable.ttf").is_file(), "fetch the Pretendard font first (tools/fetch_font.py)");
+    assert!(manifest().join("../../assets/fonts/PretendardVariable.ttf").is_file(), "fetch the Pretendard font first (tools\\Get-Font.ps1 -Destination assets\\fonts)");
     let mut app = App::start();
     let mut failures = Vec::new();
     app.act("show");

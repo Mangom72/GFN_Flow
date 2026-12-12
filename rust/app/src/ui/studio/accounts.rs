@@ -1,4 +1,4 @@
-//! Login accounts of an existing login macro (ui_login_credentials.py), opened from the editor's
+//! Login accounts of an existing login macro, opened from the editor's
 //! "Manage login accounts".
 
 use eframe::egui::{self, RichText};

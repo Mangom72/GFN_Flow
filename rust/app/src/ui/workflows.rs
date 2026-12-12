@@ -1,4 +1,4 @@
-//! Macro Studio's Visual Workflows tab, as the Python app's ui_visual_workflows.py: edit a
+//! Macro Studio's Visual Workflows tab: edit a
 //! draft, then Save; Start runs it in the matching game. Capture and recognition tests hide the
 //! popup for 3 seconds and never send input.
 

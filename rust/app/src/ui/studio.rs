@@ -1,5 +1,5 @@
 //! Macro Studio: the library (with its hidden and deleted filters), the macro editor, import /
-//! export and the run history, laid out as macro_manager.py.
+//! export and the run history.
 
 use eframe::egui::{self, RichText};
 use egui::class::HasClasses as _;

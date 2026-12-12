@@ -1,70 +1,29 @@
 //! The VPN toggle: a client of the installed GFN Flow VPN service (GFNFlowVpn), which runs
-//! WireGuard with the privileges this app lacks. Same broker protocol as the Python app: one
-//! request byte on the named pipe, then one JSON line back.
+//! WireGuard with the privileges this app lacks. One request byte on
+//! the named pipe, then one JSON line back.
 
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gfn_core::{Result, bail};
-use gfn_windows::wide;
+use gfn_vpn::profiles::FRAME_LIMIT;
+pub use gfn_vpn::profiles::{COUNTRIES, FILE_LIMIT, LEGACY, PROVIDERS, country_name, provider};
+use gfn_vpn::tunnel::{self, MANAGED, OFF};
 use serde_json::Value;
-use windows_sys::Win32::System::Services::{
-    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SERVICE_STATUS,
-};
 
 const PIPE: &str = r"\\.\pipe\GFNFlow.Vpn.v1";
 const LIMIT: u64 = 256 * 1024;
-const TUNNEL: &str = "WireGuardTunnel$GFNFlow-Japan";
 const SECURITY_SQOS_PRESENT: u32 = 0x0010_0000;
 const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
 const ERROR_PIPE_BUSY: i32 = 231;
 
 static TOGGLING: AtomicBool = AtomicBool::new(false);
 static SCANNING: AtomicBool = AtomicBool::new(false);
-/// Serializes profile changes and connection changes (the Python app's vpn_lock).
+/// Serializes profile changes and connection changes.
 pub static OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-const FRAME_LIMIT: usize = 32768;
-/// The largest WireGuard file accepted for import.
-pub const FILE_LIMIT: usize = 8192;
-/// NordVPN Japan, the only profile with a server comparison.
-pub const LEGACY: (&str, &str) = ("nord", "JP");
-pub const PROVIDERS: [(&str, &str, &str); 4] = [
-    ("nord", "NordVPN", "https://support.nordvpn.com/hc/en-us/articles/51470867535633"),
-    ("proton", "Proton VPN (Free / Plus)", "https://protonvpn.com/support/wireguard-configurations"),
-    ("mullvad", "Mullvad", "https://mullvad.net/en/help/wireguard-app-windows"),
-    ("surfshark", "Surfshark", "https://support.surfshark.com/hc/en-us/articles/6586553044498"),
-];
-pub const COUNTRIES: [(&str, &str); 43] = [
-    ("JP", "Japan"), ("KR", "South Korea"), ("SG", "Singapore"), ("HK", "Hong Kong"),
-    ("TW", "Taiwan"), ("US", "United States"), ("CA", "Canada"), ("GB", "United Kingdom"),
-    ("AU", "Australia"), ("AT", "Austria"), ("BE", "Belgium"), ("BR", "Brazil"),
-    ("CH", "Switzerland"), ("CL", "Chile"), ("CO", "Colombia"), ("CZ", "Czechia"),
-    ("DE", "Germany"), ("DK", "Denmark"), ("ES", "Spain"), ("FI", "Finland"),
-    ("FR", "France"), ("GR", "Greece"), ("HU", "Hungary"), ("ID", "Indonesia"),
-    ("IE", "Ireland"), ("IL", "Israel"), ("IN", "India"), ("IT", "Italy"),
-    ("MX", "Mexico"), ("MY", "Malaysia"), ("NL", "Netherlands"), ("NO", "Norway"),
-    ("NZ", "New Zealand"), ("PH", "Philippines"), ("PL", "Poland"), ("PT", "Portugal"),
-    ("RO", "Romania"), ("SE", "Sweden"), ("TH", "Thailand"), ("TR", "Türkiye"),
-    ("UA", "Ukraine"), ("VN", "Vietnam"), ("ZA", "South Africa"),
-];
-
-pub fn country_name(code: &str) -> &'static str {
-    COUNTRIES.iter().find(|(c, _)| *c == code).map(|(_, n)| *n).unwrap_or("")
-}
-
-pub fn provider(code: &str) -> Option<(&'static str, &'static str)> {
-    PROVIDERS.iter().find(|(c, _, _)| *c == code).map(|(_, n, u)| (*n, *u))
-}
-
-fn wireguard() -> PathBuf {
-    PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
-        .join("WireGuard")
-        .join("wireguard.exe")
-}
 
 fn open_pipe() -> std::io::Result<std::fs::File> {
     let open = || {
@@ -84,7 +43,7 @@ fn open_pipe() -> std::io::Result<std::fs::File> {
     }
 }
 
-/// JSON with every non-ASCII character escaped, as Python's json.dumps writes it.
+/// JSON with every non-ASCII character escaped.
 fn ascii_json(value: &Value) -> String {
     let text = value.to_string();
     let mut out = String::with_capacity(text.len());
@@ -246,36 +205,14 @@ fn ready() -> bool {
     command(b's').is_ok_and(|event| event["type"] == "done")
 }
 
-/// The managed tunnel's service state: 4 running, 1 stopped, 0 not installed.
-fn tunnel_state() -> Option<u32> {
-    unsafe {
-        let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), 1);
-        if scm.is_null() {
-            return None;
-        }
-        let name = wide(TUNNEL);
-        let service = OpenServiceW(scm, name.as_ptr(), 4);
-        let state = if service.is_null() {
-            (windows_sys::Win32::Foundation::GetLastError() == 1060).then_some(0)
-        } else {
-            let mut status: SERVICE_STATUS = std::mem::zeroed();
-            let ok = QueryServiceStatus(service, &mut status) != 0;
-            CloseServiceHandle(service);
-            ok.then_some(status.dwCurrentState)
-        };
-        CloseServiceHandle(scm);
-        state
-    }
-}
-
 /// Connected, disconnected, or None when the service cannot say.
 pub fn status() -> Option<bool> {
     if !ready() {
         return None;
     }
-    match tunnel_state()? {
+    match tunnel::state(MANAGED).ok()? {
         4 => Some(true),
-        0 | 1 if wireguard().is_file() => Some(false),
+        state if OFF.contains(&state) && tunnel::wireguard_exe().is_file() => Some(false),
         _ => None,
     }
 }

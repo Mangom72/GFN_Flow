@@ -10,17 +10,12 @@ use gfn_core::{Result, bail};
 const SCRIPT: &str = include_str!("../../../../windows_hotspot.ps1");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-pub fn powershell() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
-        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
-}
-
 pub fn toggle() -> Result<()> {
     let directory = gfn_windows::paths::runtime_dir();
     std::fs::create_dir_all(&directory)?;
     let script = directory.join("windows_hotspot.ps1");
     std::fs::write(&script, SCRIPT)?;
-    let mut child = Command::new(powershell())
+    let mut child = Command::new(gfn_vpn::net::powershell())
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&script)
         .stdin(Stdio::null())
