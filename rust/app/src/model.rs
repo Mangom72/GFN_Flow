@@ -278,6 +278,8 @@ pub struct Model {
     pub test_clicks: Vec<(f32, f32)>,
     /// Test scrolls (`gfn-flow wheel:<x>,<y>,<dy>`), in logical points.
     pub test_wheels: Vec<(f32, f32, f32)>,
+    /// Drags to send: from x, y to x, y.
+    pub test_drags: Vec<[f32; 4]>,
     /// Debug builds: typed text ("t:…") and named keys ("k:Enter") for test drives.
     pub test_keys: Vec<String>,
     /// A file picked in the import / export dialog: (exporting, path), taken by Macro Studio.

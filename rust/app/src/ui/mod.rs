@@ -46,7 +46,8 @@ pub struct App {
     reset_seq: u64,
     unfocused_since: Option<Instant>,
     had_focus: bool,
-    release: Option<egui::Pos2>,
+    /// Input still to send for a test click or drag, one entry per frame.
+    script: std::collections::VecDeque<Vec<egui::Event>>,
 }
 
 impl App {
@@ -60,7 +61,7 @@ impl App {
             reset_seq: 0,
             unfocused_since: None,
             had_focus: false,
-            release: None,
+            script: Default::default(),
         }
     }
 }
@@ -73,8 +74,8 @@ impl eframe::App for App {
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        if let Some(pos) = self.release.take() {
-            raw_input.events.push(button(pos, false));
+        if let Some(events) = self.script.pop_front() {
+            raw_input.events.extend(events);
             ctx.request_repaint();
         }
         let wheel = self.model.lock().ok().and_then(|mut m| (!m.test_wheels.is_empty()).then(|| m.test_wheels.remove(0)));
@@ -130,7 +131,16 @@ impl eframe::App for App {
             let pos = egui::pos2(x, y);
             raw_input.events.push(egui::Event::PointerMoved(pos));
             raw_input.events.push(button(pos, true));
-            self.release = Some(pos);
+            self.script.push_back(vec![button(pos, false)]);
+            ctx.request_repaint();
+        }
+        let drag = self.model.lock().ok().and_then(|mut m| (!m.test_drags.is_empty()).then(|| m.test_drags.remove(0)));
+        if let Some([x0, y0, x1, y1]) = drag {
+            let (from, to) = (egui::pos2(x0, y0), egui::pos2(x1, y1));
+            raw_input.events.push(egui::Event::PointerMoved(from));
+            raw_input.events.push(button(from, true));
+            let half = egui::Event::PointerMoved(from.lerp(to, 0.5));
+            self.script.extend([vec![half], vec![egui::Event::PointerMoved(to)], vec![button(to, false)]]);
             ctx.request_repaint();
         }
     }
@@ -204,6 +214,8 @@ impl eframe::App for App {
 }
 
 // ----- shared widgets -----
+
+pub const REFERENCE_INFO: &str = "The game screen size that the click positions were made for. Clicks are scaled from it to your GFN window. Change it only if clicks land in the wrong place.";
 
 /// A unix time as local "MM-DD HH:MM".
 pub fn local_time(seconds: f64) -> String {

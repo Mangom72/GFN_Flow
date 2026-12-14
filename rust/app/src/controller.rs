@@ -120,7 +120,8 @@ pub enum Event {
     VisualProgress { state: String, step: usize, message: String },
     VisualFinished,
     VisualImage { token: u64, result: std::result::Result<RgbImage, String> },
-    VisualTested(std::result::Result<Option<Detection>, String>),
+    /// The most similar place, and the similarity the step needs.
+    VisualTested(std::result::Result<(Option<Detection>, f64), String>),
     VisualImported { token: u64, result: std::result::Result<RgbImage, String> },
     FileChosen { exporting: bool, path: String },
     DiscordList(std::result::Result<gfn_core::discord::Catalog, String>),
@@ -435,6 +436,12 @@ impl Controller {
                             self.lock().test_wheels.push((x, y, dy));
                             self.changed();
                         }
+                    } else if let Some(values) = other.strip_prefix("drag:").filter(|_| cfg!(debug_assertions)) {
+                        let numbers: Vec<f32> = values.split(',').filter_map(|v| v.parse().ok()).collect();
+                        if let Ok(points) = numbers.try_into() {
+                            self.lock().test_drags.push(points);
+                            self.changed();
+                        }
                     } else if let Some((x, y)) = other.strip_prefix("click:").and_then(|p| p.split_once(','))
                         && let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
                             self.lock().test_clicks.push((x, y));
@@ -510,7 +517,7 @@ impl Controller {
                 let notice = match result {
                     Ok(image) => {
                         self.lock().visual.delivered = Some((token, Delivered::Image(image)));
-                        ("Captured game. Set crop coordinates, then Apply crop to save the template.".to_string(), false)
+                        ("Captured. Drag over the part to wait for, then select Use this part.".to_string(), false)
                     }
                     Err(error) => (error, true),
                 };
@@ -518,11 +525,17 @@ impl Controller {
             }
             Event::VisualTested(result) => {
                 let notice = match result {
-                    Ok(None) => ("No match. No input sent.".to_string(), false),
-                    Ok(Some(found)) => {
-                        let template = self.lock().tr("Match at {x}, {y} · confidence {score}. No input sent.");
-                        let values = [("x", python_float(found.x)), ("y", python_float(found.y)), ("score", format!("{:.3}", found.score))];
-                        (i18n_format(&template, &values), false)
+                    Ok((None, _)) => ("Not found: the image is larger than the searched part of the screen.".to_string(), true),
+                    Ok((Some(found), needed)) => {
+                        let ok = found.score >= needed;
+                        let template = self.lock().tr(if ok {
+                            "Found it: {score}% similar. No input was sent."
+                        } else {
+                            "Not found. The closest place is {score}% similar; {needed}% is needed. Check that the image is on screen and has no moving background in it."
+                        });
+                        let score = (found.score * 1000.0).floor() / 10.0;
+                        let needed = (needed * 1000.0).round() / 10.0;
+                        (i18n_format(&template, &[("score", score.to_string()), ("needed", needed.to_string())]), !ok)
                     }
                     Err(error) => (error, true),
                 };
@@ -681,7 +694,11 @@ impl Controller {
                 let game = {
                     let m = self.lock();
                     let pattern = m.visual.store.as_ref().and_then(|s| s.get(&id)).map(|w| w.game.clone()).unwrap_or_default();
-                    Self::visual_game_for(&m, &pattern)
+                    if Self::visual_blocked(&m) {
+                        Err("Could not start. Finish the running macro, recording or test first.".into())
+                    } else {
+                        Self::visual_game_for(&m, &pattern)
+                    }
                 };
                 match game {
                     Ok(game) => {
@@ -1990,7 +2007,7 @@ impl Controller {
             if m.sessions.claim_first(Some(&game)) {
                 Self::persist(&m);
             }
-            let message = "Visual workflow running. F9 opens the panel and pauses; resume explicitly from workflow controls.";
+            let message = "Visual workflow running. Press F9 to pause it.";
             m.visual.active = true;
             m.visual.paused = false;
             m.visual.state = "running".into();
@@ -2044,7 +2061,7 @@ impl Controller {
         if !m.visual.paused {
             m.visual.paused = true;
             m.visual.state = "paused".into();
-            m.visual.message = "Paused. Return focus to the game before resuming.".into();
+            m.visual.message = "Paused. Resume returns to the game and goes on.".into();
         }
         drop(m);
         self.changed();
@@ -2064,7 +2081,7 @@ impl Controller {
             let mut m = self.lock();
             m.visual.paused = false;
             m.visual.state = "running".into();
-            m.visual.message = "Visual workflow running. F9 opens the panel and pauses; resume explicitly from workflow controls.".into();
+            m.visual.message = "Visual workflow running. Press F9 to pause it.".into();
         }
         cancel.set_paused(false);
         self.changed();
@@ -2126,7 +2143,8 @@ impl Controller {
             }
         match matches[..] {
             [game] => Ok(game.clone()),
-            _ => Err("Select a recognized matching game first.".into()),
+            [] => Err("This game is not open. Open it in GFN first.".into()),
+            _ => Err("This game is open in more than one window. Close the others first.".into()),
         }
     }
 
@@ -2150,7 +2168,7 @@ impl Controller {
             Ok(prepared) => prepared,
             Err(error) => return self.visual_notice(&error, true),
         };
-        let start = if test.is_some() { "Testing matching game in 3 seconds… No input will be sent." } else { "Capturing matching game in 3 seconds…" };
+        let start = if test.is_some() { "Looking for the image in the game in 3 seconds… No input will be sent." } else { "Capturing the game in 3 seconds…" };
         self.visual_notice(start, false);
         self.hide();
         let (model, events) = (self.model.clone(), self.events.clone());
@@ -2176,7 +2194,9 @@ impl Controller {
                             store.load_image(&step.image).map_err(|e| e.to_string())?
                         };
                         let screen = capture_window(&window).map_err(|e| e.to_string())?;
-                        vision::find(&screen, &template, step.region, step.threshold, Some((workflow.ref_width, workflow.ref_height)))
+                        // The best place whatever its score, to say how close it came.
+                        vision::find(&screen, &template, step.region, 0.0, Some((workflow.ref_width, workflow.ref_height)))
+                            .map(|found| (found, step.threshold))
                             .map_err(|e| e.to_string())
                     });
                     let _ = events.send(Event::VisualTested(result));
@@ -2769,11 +2789,6 @@ fn describe(event: &Event) -> String {
         Event::FileChosen { exporting, .. } => format!("file chosen (export {exporting})"),
         Event::VisualImported { result, .. } => format!("visual imported {}", if result.is_ok() { "ok" } else { "error" }),
     }
-}
-
-/// A number as Python prints a float: 105.0, 12.5.
-fn python_float(value: f64) -> String {
-    if value.fract() == 0.0 && value.abs() < 1e16 { format!("{value:.1}") } else { format!("{value}") }
 }
 
 fn capture_window(window: &Window) -> Result<RgbImage> {

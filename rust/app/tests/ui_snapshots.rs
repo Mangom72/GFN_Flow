@@ -135,6 +135,9 @@ fn pages_match_their_golden_images() {
     check("picker", &app.snap("picker"), &mut failures);
     app.act("manage");
     check("studio", &app.snap("studio"), &mut failures);
+    app.act("click:150,69"); // The Visual Workflows tab, then back to the library.
+    check("workflows", &app.snap("workflows"), &mut failures);
+    app.act("click:29,69");
     app.act("click:400,150"); // New macro: login or normal.
     check("new-menu", &app.snap("new-menu"), &mut failures);
     app.act("click:300,218");

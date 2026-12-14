@@ -10,7 +10,7 @@ use gfn_windows::credentials::CredentialStore;
 
 use super::super::{
     ACCENT, DANGER, MUTED, PRIMARY, Page, SELECTED, TEXT, Typed, check, combo, expander, field_label, font, help, icon,
-    icon_button, labeled, muted, rule, section, spin, text_tabs, typed_key,
+    REFERENCE_INFO, icon_button, labeled, muted, rule, section, spin, text_tabs, typed_key,
 };
 use super::{State, default_name};
 use crate::controller::Command;
@@ -34,8 +34,6 @@ const ACTIONS: [(&str, &str); 15] = [
     ("id", "Enter saved account"),
     ("pw", "Enter saved password"),
 ];
-
-const REFERENCE_INFO: &str = "The game screen size that the click positions were made for. Clicks are scaled from it to your GFN window. Change it only if clicks land in the wrong place.";
 
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Super"];
 

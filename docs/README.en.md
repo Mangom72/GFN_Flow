@@ -102,7 +102,14 @@ To add another account for the same game, open the login macro and choose **Sett
 
 ### Visual workflows
 
-Create them in Macro Studio's **Visual Workflows** tab. Capture something that appears at unpredictable times, such as a button. When that image is on screen, a step can click it, press a key, or run one of your macros. Otherwise it waits or skips after a timeout. Matching runs locally; screen images are never uploaded.
+When something appears on the game screen at an unpredictable time, such as a button, a workflow clicks it, presses a key, or runs a macro for you. Create one in Macro Studio's **Visual Workflows** tab.
+
+1. Select **New workflow**. While the button to wait for is on the game screen, select **Capture the game**. The picture is taken after 3 seconds.
+2. Drag over the part to wait for and select **Use this part**. **Try finding it** checks that it is found in the game, without sending input.
+3. Choose what to do when it appears. A new step starts with **Click the found image**.
+4. Select **Save and start**. <kbd>F9</kbd> pauses it.
+
+Steps run from top to bottom. If the image does not appear in time, the workflow stops or goes on to the next step. **Start by itself when this game opens** starts it once each time you open the game. Matching runs locally; screen images are never uploaded.
 
 ### Anti-AFK
 

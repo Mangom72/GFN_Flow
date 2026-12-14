@@ -139,6 +139,7 @@ impl State {
         match &self.draft {
             Some(draft) if draft.recording => "Back to actions",
             Some(_) => "Back to library",
+            None if self.files.is_none() && self.tab == Tab::Workflows && self.workflows.editing() => "Back to workflows",
             None if self.files.is_some() || self.tab != Tab::Library => "Back to library",
             None => "Back to game macros",
         }
@@ -171,6 +172,8 @@ impl State {
             self.back = true; // The editor handles it: it may need to confirm leaving.
         } else if self.files.is_some() {
             self.files = None;
+        } else if self.tab == Tab::Workflows && self.workflows.editing() {
+            self.workflows.back();
         } else if self.tab != Tab::Library {
             self.tab = Tab::Library;
         } else {
@@ -205,7 +208,9 @@ impl State {
         if escape && self.search_focused && !self.search.is_empty() {
             self.search.clear();
         } else if escape {
-            if self.tab != Tab::Library {
+            if self.tab == Tab::Workflows && self.workflows.editing() {
+                self.workflows.back();
+            } else if self.tab != Tab::Library {
                 self.tab = Tab::Library;
             } else if self.selected.is_some() {
                 self.selected = None;
