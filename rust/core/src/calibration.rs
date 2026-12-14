@@ -13,10 +13,10 @@ use crate::{Error, Result};
 
 pub fn labels(profile: &str) -> &'static [&'static str] {
     match profile {
-        "스타레일" => &["아이디 입력칸", "비밀번호 입력칸", "로그인 / 게임 시작 버튼"],
-        "젠존제" => &["이메일 입력칸", "비밀번호 입력칸", "로그인 / 게임 시작 버튼"],
-        "명조" => &["이메일 입력칸", "비밀번호 입력칸", "로그인 버튼", "약관 전체 동의", "수락 / 게임 시작 버튼"],
-        "이환" => &["이메일 로그인 선택", "비밀번호 입력칸 / 다음 버튼", "로그인 / 게임 시작 버튼"],
+        "스타레일" => &["아이디 입력란", "비밀번호 입력란", "로그인 / 게임 시작 버튼"],
+        "젠존제" => &["이메일 입력란", "비밀번호 입력란", "로그인 / 게임 시작 버튼"],
+        "명조" => &["이메일 입력란", "비밀번호 입력란", "로그인 버튼", "약관 전체 동의", "수락 / 게임 시작 버튼"],
+        "이환" => &["이메일 로그인 선택", "비밀번호 입력란 / 다음 버튼", "로그인 / 게임 시작 버튼"],
         _ => &[],
     }
 }
@@ -221,7 +221,7 @@ mod tests {
         std::fs::write(&config, encode_utf16(ini)).unwrap();
         let profiles = crate::profiles::load(&config).profiles;
         start(&profiles, &window(), &state).unwrap();
-        assert_eq!(progress(&state), Some(("a1.2".into(), 1, 2, Some("이메일 입력칸"))));
+        assert_eq!(progress(&state), Some(("a1.2".into(), 1, 2, Some("이메일 입력란"))));
         assert!(!capture(&profiles, &state, &config, &window(), (110, 70)).unwrap());
         assert_eq!(progress(&state).unwrap().1, 2);
         assert!(capture(&profiles, &state, &config, &window(), (5, 5)).is_err()); // Outside the window.
