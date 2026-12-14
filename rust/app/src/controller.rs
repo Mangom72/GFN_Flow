@@ -36,7 +36,7 @@ use gfn_windows::window::{active_window, all_windows, gfn_process_running};
 use gfn_windows::paths;
 use serde_json::json;
 
-use crate::model::{CaptureOwner, Delivered, LoginChoice, Model, Outcome, Playback, RecordRequest, RecordResult, Recording, View};
+use crate::model::{CHOOSE_MESSAGE, CaptureOwner, DEFAULT_MESSAGE, Delivered, LoginChoice, Model, Outcome, Playback, RecordRequest, RecordResult, Recording, View};
 use crate::popup;
 use crate::tools::afk::{Afk, Scope};
 use crate::tools::discord::{self, Discord};
@@ -45,7 +45,6 @@ use crate::tools::{elapsed_text, hotspot, restart, vpn, vpn_servers};
 const SCAN_EVERY: Duration = Duration::from_millis(500);
 const TICK: Duration = Duration::from_millis(100);
 const RESULT_HOLD: Duration = Duration::from_secs(3);
-const DEFAULT_MESSAGE: &str = "Open a GFN game to run its macros, or open the library to create one.";
 
 /// How long a game stays on Discord after its window title is gone.
 const DISCORD_GRACE: Duration = Duration::from_secs(10);
@@ -578,6 +577,7 @@ impl Controller {
                 if !m.busy || !self.utility_running {
                     m.vpn = status;
                 }
+                m.vpn_panel.missing = status.is_none() && !vpn::installed();
                 drop(m);
                 self.update_tray();
                 self.changed();
@@ -861,7 +861,7 @@ impl Controller {
         }
         if !popup::is_visible() {
             self.open(false);
-            if !popup::is_visible() {
+            if !self.lock().visible {
                 return;
             }
         }
@@ -1033,9 +1033,9 @@ impl Controller {
                     } else {
                         m.message = if let Some(game) = &m.game {
                             if !first_login {
-                                "Choose a macro to run for this game.".into()
+                                CHOOSE_MESSAGE.into()
                             } else if m.library.auto_for(&game.0.title).is_none() {
-                                "No first-F9 login is enabled for this game. Choose a macro or open the library.".into()
+                                CHOOSE_MESSAGE.into()
                             } else if m.sessions.attempted.contains(&session_key(&game.0, game.1.as_ref())) {
                                 "Auto login already attempted. You can rerun it below.".into()
                             } else {
@@ -1640,7 +1640,7 @@ impl Controller {
             return Err(Error::msg("Selected window is no longer a GFN game."));
         }
         if gfn_windows::window::is_minimized(hwnd) {
-            return Err(Error::msg("The GFN window is minimized, so input stopped. Background input needs it open."));
+            return Err(Error::msg("The GFN window is minimized, so input stopped. Keep it open while a macro runs."));
         }
         Ok(window)
     }
@@ -2301,7 +2301,7 @@ impl Controller {
         {
             let mut m = self.lock();
             m.afk = Some(active);
-            m.message = "Anti-AFK toggled".into();
+            m.message = if active { "Anti-AFK is on. It moves the mouse slightly every 5 minutes." } else { "Anti-AFK is off." }.into();
         }
         self.update_tray();
         self.changed();

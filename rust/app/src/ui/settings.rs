@@ -22,7 +22,7 @@ const INFO: [(&str, &str); 10] = [
     ("Widget size", "Size of this F9 popup. Compact suits small screens; Large shows more macros at once."),
     (
         "Open the picker",
-        "When F9 opens this popup. Always: in any app. GeForce NOW running: while GFN is open. GeForce NOW focused: only while the GFN window is selected. GFN game running: while a game is detected in GFN.",
+        "When F9 opens this popup.\nAlways: in any app.\nGeForce NOW running: while GFN is open.\nGeForce NOW focused: only while the GFN window is selected.\nGFN game running: while a game is detected in GFN.",
     ),
     (
         "Run login macro on first F9",
@@ -33,19 +33,19 @@ const INFO: [(&str, &str); 10] = [
         "When a normal macro finishes successfully, this popup opens again so you can run the next one. Login macros never reopen it.",
     ),
     (
-        "Keep GFN alive",
-        "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 idle minutes. It waits while you are playing. Always: if GFN is behind other windows or on another virtual desktop, it switches there for about a second and back. Not on another desktop: only switches to GFN on the desktop you are using. Only while GFN is in front: never switches.",
+        "Where anti-AFK works",
+        "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 idle minutes. It waits while you are playing.\nAlways: if GFN is behind other windows or on another virtual desktop, it switches there for about a second and back.\nOnly on the desktop you are using: switches to GFN only if it is on this virtual desktop.\nOnly while GFN is in front: never switches.",
     ),
     (
         "Show the game on Discord",
-        "Your Discord status shows the game you play in GFN instead of GeForce NOW. Turn off Discord in GeForce NOW's own settings, or both appear. If you run another game inside a GFN game, choose it with the controller button in the F9 popup.",
+        "Your Discord status shows the game you play in GFN instead of GeForce NOW. Turn off Discord in GeForce NOW's own settings, or both appear. If you run another game inside a GFN game, choose it here or with the controller button in the F9 popup.",
     ),
     (
         "Show as",
-        "The game's own ID: Discord shows the game with its own icon, as if it ran on this PC. GFN Flow ID: every game is shown through your GFN Flow application, created at discord.com/developers. It can also show names that Discord does not list.",
+        "As the game: uses the game's own Discord ID and icon, as if it ran on this PC. Nothing to set up, but the game must be on Discord's list.\nThrough your own Discord app: can show any name. You create a free app on Discord's website and enter its Application ID.",
     ),
     (
-        "Background input",
+        "Run macros without moving your mouse",
         "Experimental. Macros send their clicks and keys straight to the GFN window instead of moving your mouse, so you can keep using the mouse while one runs. The GFN window must stay open (not minimized). If the game ignores this input, turn it off.",
     ),
     (
@@ -150,19 +150,21 @@ impl State {
         self.toggle(ui, page, "Run login macro on first F9", "first_f9");
         self.toggle(ui, page, "Reopen picker after normal macros", "reopen_after_macro");
         bar_section(ui, &page.tr("Anti-AFK"), None);
-        self.choice(ui, page, "Keep GFN alive", "afk_scope", &AFK_SCOPES);
+        self.choice(ui, page, "Where anti-AFK works", "afk_scope", &AFK_SCOPES);
+        muted(ui, page.tr("This does not turn anti-AFK on. Use the mouse button at the bottom of the F9 popup."));
         bar_section(ui, &page.tr("Game detection"), Some(&page.tr(info("Game detection"))));
         self.games(ui, page);
         bar_section(ui, &page.tr("Discord"), None);
         self.toggle(ui, page, "Show the game on Discord", "discord");
         if page.m.settings.bool("discord") {
-            self.choice(ui, page, "Show as", "discord_app", &gfn_core::discord::APPS);
             self.discord.ui(ui, page);
+            self.choice(ui, page, "Show as", "discord_app", &gfn_core::discord::APPS);
+            self.discord.own_app(ui, page);
         }
         self.vpn.ui(ui, page);
         self.shortcuts(ui, page);
         bar_section(ui, &page.tr("Experimental"), None);
-        self.toggle(ui, page, "Background input", "background_input");
+        self.toggle(ui, page, "Run macros without moving your mouse", "background_input");
     }
 
     fn leave(&mut self, page: &mut Page) {
@@ -234,7 +236,7 @@ impl State {
         bar_section(
             ui,
             &page.tr("Shortcuts"),
-            Some(&page.tr("Global keys that work in any app, including GFN. Open / stop macros: opens this popup or stops a running macro. VPN on / off: connects or disconnects the VPN. Anti-AFK on / off: starts or stops anti-AFK. Toggle hotspot: turns Windows Mobile Hotspot on or off. Clear a key to leave it unassigned; Open / stop macros always needs one. Macros can have their own keys in Macro Studio.")),
+            Some(&page.tr("Global keys that work in any app, including GFN.\nOpen / stop macros: opens this popup or stops a running macro.\nVPN on / off: connects or disconnects the VPN.\nAnti-AFK on / off: starts or stops anti-AFK.\nToggle hotspot: turns Windows Mobile Hotspot on or off.\nClear a key to leave it unassigned; Open / stop macros always needs one. Macros can have their own keys in Macro Studio.")),
         );
         // A key arrives either from the window (unregistered keys) or from the global hotkey
         // layer while capturing (keys this app has registered).

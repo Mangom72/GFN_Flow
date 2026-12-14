@@ -62,20 +62,13 @@ fn behind() -> bool {
 pub fn show(width: i32, height: i32) {
     let Some(hwnd) = handle() else { return };
     let (x, y, w, h) = placement(width, height);
-    if behind() {
-        unsafe {
-            SetWindowPos(hwnd, HWND_BOTTOM, x, y, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
-            ShowWindowAsync(hwnd, SW_SHOWNA);
-        }
-        return;
-    }
     unsafe {
-        SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        SetWindowPos(hwnd, if behind() { HWND_BOTTOM } else { HWND_TOPMOST }, x, y, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
         ShowWindowAsync(hwnd, SW_SHOWNA);
     }
     gfn_windows::desktops::keep_on_current(hwnd);
     // Keyboard focus, so arrows and Enter work at once.
-    let deadline = Instant::now() + Duration::from_millis(300);
+    let deadline = Instant::now() + Duration::from_millis(1500);
     while unsafe { IsWindowVisible(hwnd) } == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }

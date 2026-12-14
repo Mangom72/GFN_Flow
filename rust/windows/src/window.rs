@@ -71,7 +71,9 @@ pub fn as_window(hwnd: HWND) -> Window {
         if GetClientRect(hwnd, &mut rect) == 0 || ClientToScreen(hwnd, &mut origin) == 0 {
             return Window { address, title, ..Default::default() };
         }
-        let trusted = process_image(pid).is_some_and(|image| is_gfn_image(&image));
+        // Debug builds: GFN_FLOW_NO_GAMES hides GFN, so the screen check is the same while it runs.
+        let hidden = cfg!(debug_assertions) && std::env::var_os("GFN_FLOW_NO_GAMES").is_some();
+        let trusted = !hidden && process_image(pid).is_some_and(|image| is_gfn_image(&image));
         Window {
             address,
             title,

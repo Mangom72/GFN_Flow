@@ -9,6 +9,7 @@ use super::{DANGER, DANGER_CLASS, LINE, Page, SURFACE, TEXT, field_label, icon, 
 use crate::controller::Command;
 
 const RESULTS: usize = 12;
+const APPS_URL: &str = "https://discord.com/developers/applications";
 
 /// What Discord shows now, or why it shows nothing.
 pub fn status_text(page: &Page) -> String {
@@ -68,7 +69,7 @@ impl Chooser {
                     });
                 });
                 let game = gfn_core::detection::game_name(&title);
-                muted(ui, format(&page.tr("While GFN runs {game}. Remembered for this game."), &[("game", &game)]));
+                muted(ui, format(&page.tr("Playing another game inside {game}? Choose it here. Your choice is remembered for {game}."), &[("game", &game)]));
                 let entry = egui::TextEdit::singleline(&mut self.search)
                     .hint_text(page.tr("Search a game, or paste its ID"))
                     .prefix(icon(ui.ctx(), "system-search"))
@@ -139,16 +140,16 @@ impl Chooser {
         }
         if !discord::own_app(&page.m.settings).is_empty() && !discord::is_id(&query) {
             let name = format(&page.tr("Use \"{name}\" as typed"), &[("name", &query)]);
-            row(ui, Choice::Game(Chosen { name: query, id: String::new() }), &name, &page.tr("Shown with the GFN Flow ID"));
+            row(ui, Choice::Game(Chosen { name: query, id: String::new() }), &name, &page.tr("Shown through your Discord app"));
         } else if self.found.1.is_empty() {
-            muted(ui, page.tr("No game found. To show a name of your own, set a GFN Flow Application ID in Settings."));
+            muted(ui, page.tr("No game found. Try its English name. To show any name, choose Through your own Discord app in Settings."));
         }
         picked
     }
 }
 
 fn detail(page: &Page, chosen: &Chosen) -> String {
-    if chosen.id.is_empty() { page.tr("Shown with the GFN Flow ID") } else { format!("ID {}", chosen.id) }
+    if chosen.id.is_empty() { page.tr("Shown through your Discord app") } else { format!("ID {}", chosen.id) }
 }
 
 /// The rest of the Discord part of Settings, below its switch.
@@ -163,25 +164,10 @@ impl Panel {
     pub fn ui(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            field_label(ui, page.tr("GFN Flow Application ID"));
-            let saved = page.m.settings.str("discord_app_id").to_string();
-            let mut text = self.typed.clone().unwrap_or_else(|| saved.clone());
-            let entry = egui::TextEdit::singleline(&mut text)
-                .hint_text(page.tr("Optional: for games Discord does not list"))
-                .char_limit(20)
-                .desired_width(f32::INFINITY);
-            if ui.add(entry).changed() {
-                let value = text.trim().to_string();
-                self.typed = Some(text);
-                if (value.is_empty() || discord::is_id(&value)) && value != saved && page.m.settings.set("discord_app_id", json!(value)).is_ok() {
-                    self.typed = None;
-                    page.cmd(Command::SettingsChanged);
-                }
-            }
-            if self.typed.as_ref().is_some_and(|t| !t.trim().is_empty() && !discord::is_id(t.trim())) {
-                ui.label(RichText::new(page.tr("An Application ID has 17 to 20 digits.")).color(DANGER).size(11.0));
-            }
             muted(ui, status_text(page));
+            if !page.m.discord.shown.is_empty() {
+                muted(ui, page.tr("If GeForce NOW also appears, turn off Discord in GeForce NOW's settings."));
+            }
             let title = page.m.discord.title.clone();
             if ui
                 .add_enabled(!title.is_empty(), egui::Button::new(page.tr("Choose the game to show…")))
@@ -216,5 +202,34 @@ impl Panel {
             }
         });
         self.chooser.ui(ui, page);
+    }
+
+    /// The user's own Discord application, asked for only when it is used.
+    pub fn own_app(&mut self, ui: &mut egui::Ui, page: &mut Page) {
+        let saved = page.m.settings.str("discord_app_id").to_string();
+        if saved.is_empty() && page.m.settings.str("discord_app") != "gfnflow" {
+            return;
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            field_label(ui, page.tr("Application ID of your Discord app"));
+            let mut text = self.typed.clone().unwrap_or_else(|| saved.clone());
+            let entry = egui::TextEdit::singleline(&mut text).hint_text(page.tr("17 to 20 digits")).char_limit(20).desired_width(f32::INFINITY);
+            if ui.add(entry).changed() {
+                let value = text.trim().to_string();
+                self.typed = Some(text);
+                if (value.is_empty() || discord::is_id(&value)) && value != saved && page.m.settings.set("discord_app_id", json!(value)).is_ok() {
+                    self.typed = None;
+                    page.cmd(Command::SettingsChanged);
+                }
+            }
+            if self.typed.as_ref().is_some_and(|t| !t.trim().is_empty() && !discord::is_id(t.trim())) {
+                ui.label(RichText::new(page.tr("An Application ID has 17 to 20 digits.")).color(DANGER).size(11.0));
+            }
+            muted(ui, page.tr("On Discord's website, select New Application, enter a name, then copy the Application ID. Never enter a token or Client Secret here."));
+            if ui.button(page.tr("Open Discord's app page")).on_hover_text(APPS_URL).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(APPS_URL));
+            }
+        });
     }
 }

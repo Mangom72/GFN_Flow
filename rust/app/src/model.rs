@@ -122,11 +122,17 @@ pub struct RecordResult {
     pub request: RecordRequest,
 }
 
+/// The F9 popup's usual lines: with a game open, and without one.
+pub const CHOOSE_MESSAGE: &str = "Choose a macro to run for this game.";
+pub const DEFAULT_MESSAGE: &str = "Open a GFN game to run its macros, or open the library to create one.";
+
 /// VPN profiles and the server test, shown in Settings.
 pub struct VpnPanel {
     /// The service's profile catalog; None until loaded or when the service is unavailable.
     pub catalog: Option<serde_json::Value>,
     pub pending: bool,
+    /// The optional VPN service is not set up on this PC.
+    pub missing: bool,
     pub error: String,
     pub testing: bool,
     /// `{}`, progress `{stage, index, total, server, rows}` or `{error}`.
@@ -145,6 +151,7 @@ impl Default for VpnPanel {
         VpnPanel {
             catalog: None,
             pending: false,
+            missing: false,
             error: String::new(),
             testing: false,
             test: serde_json::json!({}),

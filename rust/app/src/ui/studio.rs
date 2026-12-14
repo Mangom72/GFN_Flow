@@ -368,7 +368,8 @@ impl State {
                     continue;
                 }
                 if members.is_empty() {
-                    group_empty(ui, &page.tr("No macros to show."));
+                    let first = self.filter == Filter::Visible && query.is_empty();
+                    group_empty(ui, &page.tr(if first { super::empty_group(kind) } else { "No macros to show." }));
                 }
                 for m in members {
                     let state = if deleted {
@@ -532,12 +533,12 @@ impl State {
         ui.label(RichText::new(page.tr(if exporting { "Export library" } else { "Import library" })).font(font(14.0, 600)).color(TEXT));
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.label(RichText::new(page.tr("File path")).color(MUTED).size(11.0));
-        let browse_width = 30.0;
+        let browse_width = 92.0;
         let entry = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let entry = ui.add(egui::TextEdit::singleline(&mut files.path).desired_width(ui.available_width() - browse_width - 4.0));
-                if icon_button_class(ui, "system-search", &page.tr("Browse…"), true, None).clicked() {
+                if ui.add_sized([browse_width, 30.0], egui::Button::new(page.tr("Browse…"))).clicked() {
                     page.cmd(Command::ChooseFile(exporting, files.path.clone()));
                 }
                 entry
@@ -557,11 +558,15 @@ impl State {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let (name, title) = if exporting { ("document-save-as", "Export") } else { ("document-open", "Import") };
-            if icon_button_class(ui, name, &page.tr(title), true, Some(PRIMARY)).clicked() {
+            if ui.add(super::labeled(ui.ctx(), name, page.tr(title)).with_class(PRIMARY)).clicked() {
                 run = true;
             }
-            help(ui, &page.tr("Exports include actions and credential references. Accounts and passwords stay in your system keyring."));
         });
+        muted(ui, page.tr(if exporting {
+            "Saved accounts and passwords are not exported. Text typed by a Type text action is."
+        } else {
+            "Macros you already have are skipped. Imported login macros do not run on the first F9 until you turn that on."
+        }));
         if !run {
             return;
         }
@@ -580,7 +585,7 @@ impl State {
                 return self.say("File exists. Choose another path or enable overwrite.", true);
             }
             match page.m.library.export_file(&path, only.as_deref()) {
-                Ok(()) => self.say("Exported actions without account names. Passwords remain in the keyring.", false),
+                Ok(()) => self.say("Macros exported without accounts or passwords.", false),
                 Err(error) => self.say(error.to_string(), true),
             }
         } else {
@@ -664,7 +669,7 @@ impl State {
                 Ok(value) => account = value,
                 Err(_) => {
                     account.clear();
-                    self.say("Saved account unavailable. Unlock your keyring or enter a replacement account.", true);
+                    self.say("The saved account could not be read. Enter the account again.", true);
                 }
             }
         }

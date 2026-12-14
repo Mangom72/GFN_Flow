@@ -10,7 +10,7 @@ use crate::{Result, bail};
 
 /// GFN Flow's own Discord application; empty until it is registered. The ID is public.
 pub const GFN_FLOW_APP: &str = "";
-pub const APPS: [(&str, &str); 2] = [("game", "The game's own ID"), ("gfnflow", "GFN Flow ID")];
+pub const APPS: [(&str, &str); 2] = [("game", "As the game (recommended)"), ("gfnflow", "Through your own Discord app")];
 pub const RECENT_LIMIT: usize = 8;
 const SAVED_LIMIT: usize = 200;
 const NAME_LIMIT: usize = 100;
@@ -264,7 +264,7 @@ impl Problem {
         match self {
             Problem::Hidden => "This game is hidden from Discord.",
             Problem::Unlisted => "This game is not in Discord's list. Choose which game to show.",
-            Problem::NoApp => "Enter the GFN Flow Application ID in Settings.",
+            Problem::NoApp => "Enter your Discord app's Application ID in Settings.",
         }
     }
 }

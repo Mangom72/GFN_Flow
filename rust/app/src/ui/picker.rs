@@ -8,7 +8,7 @@ use super::{
     icon_button, icon_button_class, labeled, muted, rule,
 };
 use crate::controller::Command;
-use crate::model::View;
+use crate::model::{CHOOSE_MESSAGE, DEFAULT_MESSAGE, View};
 
 #[derive(Default)]
 pub struct State {
@@ -43,7 +43,17 @@ impl State {
         if game.is_none() {
             ui.label(RichText::new(page.tr("No active game")).font(font(14.0, 600)).color(TEXT));
         }
-        super::status(ui, page);
+        // Nothing to run yet: say how to make the first macro instead of asking to choose one.
+        if rows.is_empty() && [CHOOSE_MESSAGE, DEFAULT_MESSAGE].contains(&page.m.message.as_str()) {
+            let guide = if game.is_some() {
+                "No macros for this game yet. Select \"Record a macro for this game\" below to make one."
+            } else {
+                "Start a game in GeForce NOW, then press F9 to record your first macro."
+            };
+            muted(ui, page.tr(guide));
+        } else {
+            super::status(ui, page);
+        }
         // Keyboard: arrows select, Enter runs, Esc closes; the restart card takes them while open.
         if !self.confirm_restart && !self.discord.is_open() {
             self.keyboard(ui, page, &rows);
@@ -71,7 +81,7 @@ impl State {
                 }
                 ui.add_space(2.0);
                 if members.is_empty() {
-                    group_empty(ui, &page.tr("No macros to show."));
+                    group_empty(ui, &page.tr(super::empty_group(kind)));
                 }
                 for row in members {
                     let is_selected = self.selected.as_ref() == Some(&row.id);
@@ -109,7 +119,7 @@ impl State {
                     if ui.add_enabled(enabled, primary_icon(ui.ctx(), "media-playback-start", page.tr("Run"))).clicked() {
                         page.cmd(Command::Run { id: row.id.clone(), full: false, account: None });
                     }
-                    if row.full_login && ui.add_enabled(enabled, labeled(ui.ctx(), "media-skip-forward", page.tr("Full login"))).clicked() {
+                    if row.full_login && ui.add_enabled(enabled, labeled(ui.ctx(), "media-skip-forward", page.tr("Full login"))).on_hover_text(page.tr("Runs every action, past the login action limit.")).clicked() {
                         page.cmd(Command::Run { id: row.id.clone(), full: true, account: None });
                     }
                 });
@@ -230,6 +240,7 @@ impl State {
             };
             let key = page.m.shortcut_name("vpn");
             let tip = match vpn {
+                None if page.m.vpn_panel.missing => page.tr("VPN is not set up. It is optional; see Settings → VPN."),
                 None => page.tr("VPN status unavailable. Waiting for a fresh status check."),
                 Some(_) if key.is_empty() => page.tr(vpn_title),
                 Some(_) => format!("{} · {key}", page.tr(vpn_title)),
@@ -239,7 +250,7 @@ impl State {
                 Some(Some(ms)) => gfn_core::i18n::format(&page.tr("GFN latency: {latency} ms"), &[("latency", &format!("{ms}"))]),
                 Some(None) => page.tr("GFN latency unavailable"),
             };
-            let tip = format!("{tip}\n{latency}");
+            let tip = if page.m.vpn_panel.missing { tip } else { format!("{tip}\n{latency}") };
             let class = (vpn == Some(true)).then_some(TOOL_ACTIVE);
             let response = icon_button_class(ui, "network-vpn", "", vpn.is_some() && !busy, class);
             let hovered = response.contains_pointer();
@@ -256,9 +267,13 @@ impl State {
                 Some(false) => "Enable anti-AFK",
                 None => "Anti-AFK status unavailable",
             };
+            let mut tip = format!("{}\n{}", page.tr(afk_title), page.tr("Moves the mouse slightly every 5 minutes, so GFN does not disconnect you for being idle."));
+            if page.m.game.is_none() && afk == Some(false) {
+                tip = format!("{tip}\n{}", page.tr("Open a GFN game first."));
+            }
             let can = afk.is_some() && !busy && (page.m.game.is_some() || afk == Some(true));
             let class = (afk == Some(true)).then_some(TOOL_ACTIVE);
-            if icon_button_class(ui, "input-mouse", &page.tr(afk_title), can, class).clicked() {
+            if icon_button_class(ui, "input-mouse", &tip, can, class).clicked() {
                 page.cmd(Command::Afk);
             }
             if page.m.settings.bool("discord") {

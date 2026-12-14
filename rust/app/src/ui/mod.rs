@@ -269,9 +269,21 @@ pub fn labeled(ctx: &egui::Context, name: &str, text: impl Into<String>) -> egui
     egui::Button::image_and_text(icon(ctx, name), text.into())
 }
 
-/// A small (i) mark: hovering explains, as the GTK help buttons did.
+/// A small (i) mark: hovering explains, and a click keeps the explanation open.
 pub fn help(ui: &mut egui::Ui, detail: &str) {
-    icon_button_class(ui, "help-about", detail, true, Some(INFO));
+    let response = icon_button_class(ui, "help-about", "", true, Some(INFO));
+    let shown = egui::Popup::from_toggle_button_response(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                ui.set_max_width(300.0);
+                ui.add(egui::Label::new(detail).wrap());
+            });
+        })
+        .is_some();
+    if !shown {
+        response.on_hover_text(detail);
+    }
 }
 
 /// A collapsible group title as the GTK expanders drew it: arrow, "Title  count".
@@ -301,6 +313,11 @@ pub fn group_header(ui: &mut egui::Ui, id: egui::Id, title: &str, count: usize, 
         response.on_hover_text(tip);
     }
     open
+}
+
+/// What an empty group is for, so the two kinds of macros explain themselves.
+pub fn empty_group(kind: &str) -> &'static str {
+    if kind == "login" { "None yet · signs in to a game for you" } else { "None yet · repeats clicks and keys you record" }
 }
 
 /// The empty line of a group (.macro-empty).

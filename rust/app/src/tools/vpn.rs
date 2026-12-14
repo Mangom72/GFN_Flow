@@ -205,6 +205,11 @@ fn ready() -> bool {
     command(b's').is_ok_and(|event| event["type"] == "done")
 }
 
+/// Whether the optional VPN service is set up on this PC.
+pub fn installed() -> bool {
+    tunnel::service_exists("GFNFlowVpn")
+}
+
 /// Connected, disconnected, or None when the service cannot say.
 pub fn status() -> Option<bool> {
     if !ready() {

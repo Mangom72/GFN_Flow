@@ -12,7 +12,10 @@ use crate::tools::vpn_servers::{direct_connection_is_fastest, latest_profile_rep
 const PROFILES_INFO: &str = "Pick a provider and country, then import its WireGuard .conf file (Get a WireGuard file shows where to download it). Use profile makes it the VPN that the VPN button and shortcut connect to.";
 const BOOT_INFO: &str = "The VPN service connects with the selected profile when Windows starts, even if GFN Flow is closed.";
 const COMPARE_INFO: &str = "At startup, tests the NordVPN Japan servers and connects to the fastest one. If testing fails, it keeps the current server.";
-const TEST_INFO: &str = "Tests the GFN connection route through Tokyo and Osaka VPN servers. Measures TCP latency, variation and failed connections; this is not a streaming bandwidth or packet-loss test. The game stream keeps its current route. The best server is saved for your next VPN connection. Includes a direct connection test. If direct is fastest, VPN disconnects 10 seconds after game detection. Automatic disconnect requires a result from the same network within 24 hours. Server testing may briefly increase latency or interrupt the game. If the VPN is on, it turns off during the test and then reconnects.";
+const TEST_INFO: &str = "Compares how quickly GFN answers through VPN servers in Tokyo and Osaka, and without the VPN. The fastest server is used from your next VPN connection. Run it before you play: it can slow down or interrupt a game, and a connected VPN turns off during the test and then reconnects. If no VPN is fastest, the VPN turns off 10 seconds after a game starts, for 24 hours on the same network. It does not measure picture quality or packet loss.";
+
+const GUIDE_KO: &str = "https://github.com/Mangom72/GFN_Flow/blob/main/docs/INSTALL.md#vpn-선택-사항";
+const GUIDE_EN: &str = "https://github.com/Mangom72/GFN_Flow/blob/main/docs/INSTALL.en.md#vpn-optional";
 
 #[derive(Default)]
 pub struct State {
@@ -34,6 +37,14 @@ impl State {
     pub fn ui(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         ui.add_space(4.0);
         bar_section(ui, "VPN", None);
+        if page.m.vpn_panel.missing {
+            muted(ui, page.tr("Optional, and not set up on this PC. The guide shows how to install WireGuard and the GFN Flow VPN service."));
+            let url = if page.m.settings.language() == "ko" { GUIDE_KO } else { GUIDE_EN };
+            if ui.button(page.tr("Open the VPN setup guide")).on_hover_text(url).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+            return;
+        }
         let panel = &page.m.vpn_panel;
         let catalog = panel.catalog.clone();
         let (pending, testing) = (panel.pending, panel.testing);

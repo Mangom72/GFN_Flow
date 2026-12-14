@@ -36,9 +36,9 @@ impl App {
         app
     }
 
-    fn env_of(dir: &Path) -> [(&'static str, PathBuf); 3] {
+    fn env_of(dir: &Path) -> [(&'static str, PathBuf); 4] {
         // Behind the other windows, so the check does not take the focus from whoever uses the PC.
-        [("GFN_FLOW_CONFIG", dir.join("config")), ("GFN_FLOW_STATE", dir.join("local/state")), ("GFN_FLOW_BEHIND", "1".into())]
+        [("GFN_FLOW_CONFIG", dir.join("config")), ("GFN_FLOW_STATE", dir.join("local/state")), ("GFN_FLOW_BEHIND", "1".into()), ("GFN_FLOW_NO_GAMES", "1".into())]
     }
 
     fn send(&mut self, action: &str) -> bool {

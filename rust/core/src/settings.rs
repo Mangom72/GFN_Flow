@@ -19,7 +19,7 @@ pub const MODIFIERS: [(&str, u32); 3] = [("Ctrl", 2), ("Alt", 1), ("Shift", 4)];
 pub const SIZES: [(&str, (i32, i32, i32)); 3] =
     [("compact", (360, 480, 520)), ("standard", (430, 520, 600)), ("large", (600, 600, 680))];
 pub const AFK_SCOPES: [(&str, &str); 3] =
-    [("always", "Always"), ("same_desktop", "Not on another desktop"), ("focused", "Only while GFN is in front")];
+    [("always", "Always, even behind other windows"), ("same_desktop", "Only on the desktop you are using"), ("focused", "Only while GFN is in front")];
 pub const F9_SCOPES: [(&str, &str); 4] = [
     ("always", "Always"),
     ("running", "When GeForce NOW is running"),

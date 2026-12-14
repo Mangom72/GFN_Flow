@@ -35,6 +35,8 @@ const ACTIONS: [(&str, &str); 15] = [
     ("pw", "Enter saved password"),
 ];
 
+const REFERENCE_INFO: &str = "The game screen size that the click positions were made for. Clicks are scaled from it to your GFN window. Change it only if clicks land in the wrong place.";
+
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Super"];
 
 /// The editor's two tabs.
@@ -660,14 +662,14 @@ impl State {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         field_label(ui, page.tr("New password (optional)"))
-                            .on_hover_text(page.tr("New password (optional; saved only to your keyring)"));
+                            .on_hover_text(page.tr("Saved only in Windows Credential Manager on this PC"));
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.password)
                                 .password(true)
                                 .hint_text(page.tr("Leave blank to keep saved password"))
                                 .desired_width(f32::INFINITY),
                         )
-                        .on_hover_text(page.tr("Stored only in your system keyring. Leave blank to keep the saved password."));
+                        .on_hover_text(page.tr("Saved only in Windows Credential Manager. Leave blank to keep the saved password."));
                     });
                     let can = !draft.is_new && draft.m.is_login();
                     if ui
@@ -696,9 +698,9 @@ impl State {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     field_label(ui, page.tr("Daily run time"));
-                    let entry = egui::TextEdit::singleline(&mut draft.m.schedule).hint_text(page.tr("Off (HH:MM)")).desired_width(width);
+                    let entry = egui::TextEdit::singleline(&mut draft.m.schedule).hint_text(page.tr("Such as 07:30. Blank is off.")).desired_width(width);
                     ui.add(entry);
-                    let help = page.tr("Plays once a day at this time when its game is open in GFN and the mouse and keyboard are idle.");
+                    let help = page.tr("Runs once a day at this time if the game is open in GFN and you are not using the mouse or keyboard. It waits up to 10 minutes for that.");
                     ui.add(egui::Label::new(RichText::new(help).color(MUTED).size(11.0)).wrap());
                 });
             }
@@ -715,13 +717,13 @@ impl State {
                 let mut fields: Vec<(&str, &str, &mut String, std::ops::RangeInclusive<i64>)> = Vec::new();
                 let numbers = &mut draft.numbers;
                 if draft.m.kind == "login" {
-                    fields.push(("Login action limit", "Login-only action count (0 = all; Full login plays all)", &mut numbers.login_limit, 0..=1000));
+                    fields.push(("Login action limit", "How many actions, from the first one, the login runs. 0 runs them all. Full login in the F9 popup always runs them all.", &mut numbers.login_limit, 0..=1000));
                 }
-                fields.push(("Repeat delay · ms", "Delay between repeats (ms)", &mut numbers.repeat_delay, 0..=600_000));
-                fields.push(("Action delay · ms", "Delay between actions (ms)", &mut numbers.step_delay, 0..=10_000));
-                fields.push(("Reference width", "Reference width", &mut numbers.ref_width, 1..=10_000));
-                fields.push(("Reference height", "Reference height", &mut numbers.ref_height, 1..=10_000));
-                fields.push(("Random delay · %", "Varies each wait and delay by up to this share, so the timing is less regular", &mut numbers.jitter, 0..=50));
+                fields.push(("Repeat delay · ms (1000 = 1 s)", "", &mut numbers.repeat_delay, 0..=600_000));
+                fields.push(("Action delay · ms (1000 = 1 s)", "", &mut numbers.step_delay, 0..=10_000));
+                fields.push(("Reference width", REFERENCE_INFO, &mut numbers.ref_width, 1..=10_000));
+                fields.push(("Reference height", REFERENCE_INFO, &mut numbers.ref_height, 1..=10_000));
+                fields.push(("Random delay · %", "Makes each wait and delay randomly longer or shorter by up to this much. At 20%, a 1000 ms wait takes 800 to 1200 ms. 0 is off.", &mut numbers.jitter, 0..=50));
                 let mut changed = false;
                 let mut iter = fields.into_iter().peekable();
                 while iter.peek().is_some() {
@@ -732,7 +734,14 @@ impl State {
                             ui.vertical(|ui| {
                                 ui.set_width(half);
                                 ui.spacing_mut().item_spacing.y = 4.0;
-                                field_label(ui, page.tr(title)).on_hover_text(page.tr(tip));
+                                ui.horizontal(|ui| {
+                                    ui.set_height(24.0);
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    ui.add(egui::Label::new(RichText::new(page.tr(title)).color(MUTED).size(11.0)));
+                                    if !tip.is_empty() {
+                                        help(ui, &page.tr(tip));
+                                    }
+                                });
                                 changed |= spin(ui, value, range, half);
                             });
                         }
@@ -1065,7 +1074,7 @@ impl State {
             other => {
                 let message = match other {
                     "id" => "Uses the account in Settings → Account and password.",
-                    "pw" => "Uses the saved keyring password. No password is stored in this action.",
+                    "pw" => "Uses the password saved in Windows Credential Manager. This action does not contain it.",
                     _ => "No additional input needed.",
                 };
                 muted(ui, page.tr(message));
@@ -1405,13 +1414,13 @@ fn save_draft(page: &mut Page, draft: &mut Draft) -> Result<(), String> {
             .map(|v| v.clamp(*range.start(), *range.end()))
             .map_err(|_| format!("Enter a whole number for {title}."))
     };
-    m.repeat = number(&draft.numbers.repeat, "Repeat count", 1..=100)?;
-    m.repeat_delay = number(&draft.numbers.repeat_delay, "Delay between repeats (ms)", 0..=600_000)?;
-    m.step_delay = number(&draft.numbers.step_delay, "Delay between actions (ms)", 0..=10_000)?;
+    m.repeat = number(&draft.numbers.repeat, "Repeats", 1..=100)?;
+    m.repeat_delay = number(&draft.numbers.repeat_delay, "Repeat delay · ms (1000 = 1 s)", 0..=600_000)?;
+    m.step_delay = number(&draft.numbers.step_delay, "Action delay · ms (1000 = 1 s)", 0..=10_000)?;
     m.jitter = number(&draft.numbers.jitter, "Random delay · %", 0..=50)?;
     m.ref_width = number(&draft.numbers.ref_width, "Reference width", 1..=10_000)?;
     m.ref_height = number(&draft.numbers.ref_height, "Reference height", 1..=10_000)?;
-    m.login_limit = number(&draft.numbers.login_limit, "Login-only action count (0 = all; Full login plays all)", 0..=1000)?;
+    m.login_limit = number(&draft.numbers.login_limit, "Login action limit", 0..=1000)?;
     m.name = m.name.trim().to_string();
     m.game = m.game.trim().to_string();
     m.title_re = m.title_re.trim().to_string();

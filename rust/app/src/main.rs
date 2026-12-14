@@ -77,7 +77,12 @@ fn instance_name() -> String {
 
 fn run(initial: Option<String>) {
     let Some(_instance) = gfn_windows::single::acquire(&instance_name()) else {
-        let _ = control::send(initial.as_deref().unwrap_or("show"));
+        // The running app may still be starting: keep trying until it listens.
+        let action = initial.as_deref().unwrap_or("show");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while control::send(action).is_err() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
         return;
     };
     if control::running() {
@@ -97,7 +102,11 @@ fn run(initial: Option<String>) {
         Ok(library) => library,
         Err(error) => fail(&format!("GFN Flow cannot open its macro library: {error}")),
     };
-    let settings = Settings::load(config.join("settings.json"));
+    let first_start = !config.join("settings.json").exists();
+    let mut settings = Settings::load(config.join("settings.json"));
+    if first_start && gfn_windows::korean_windows() {
+        let _ = settings.set("language", serde_json::json!("ko"));
+    }
     let shortcuts: BTreeMap<String, String> = settings.shortcuts();
     library.reserved_shortcuts = shortcuts.values().filter(|l| !l.is_empty()).cloned().collect();
     let profiles = library.detection_profiles(&legacy.profiles);
@@ -109,7 +118,7 @@ fn run(initial: Option<String>) {
         legacy,
         profiles,
         game: None,
-        message: "Open a GFN game to run its macros, or open the library to create one.".into(),
+        message: model::DEFAULT_MESSAGE.into(),
         view: View::Picker,
         settings_return: View::Picker,
         visible: false,

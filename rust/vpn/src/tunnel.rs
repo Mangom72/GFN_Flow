@@ -36,7 +36,16 @@ impl Drop for ServiceHandle {
 
 /// The tunnel's service opened with `access`, or None when it is not installed.
 fn open(tunnel: &str, access: u32) -> Result<Option<ServiceHandle>> {
-    let name = wide(&format!("WireGuardTunnel${tunnel}"));
+    open_service(&format!("WireGuardTunnel${tunnel}"), access)
+}
+
+/// Whether a Windows service of this name is installed (also when it may not be queried).
+pub fn service_exists(name: &str) -> bool {
+    !matches!(open_service(name, SERVICE_QUERY_STATUS), Ok(None))
+}
+
+fn open_service(name: &str, access: u32) -> Result<Option<ServiceHandle>> {
+    let name = wide(name);
     unsafe {
         let manager = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
         if manager.is_null() {

@@ -88,7 +88,7 @@ impl BackgroundDevice {
             return Err(Error::msg("The GFN window closed, so input stopped."));
         }
         if unsafe { IsIconic(hwnd) } != 0 {
-            return Err(Error::msg("The GFN window is minimized, so input stopped. Background input needs it open."));
+            return Err(Error::msg("The GFN window is minimized, so input stopped. Keep it open while a macro runs."));
         }
         Ok(hwnd)
     }

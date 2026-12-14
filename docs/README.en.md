@@ -41,7 +41,7 @@ Playing through GeForce NOW (GFN) often means repeating the same sign-in and men
 | **Discord status** | Show the game you are playing on Discord instead of GeForce NOW, or choose which game to show. |
 | **Game detection** | Review detected games and send the ones you never want detected to the blacklist. |
 
-Hover any ⓘ in Settings for a short explanation of how that option works. The interface comes in English and Korean, in three widget sizes.
+Hover or select any ⓘ in Settings for a short explanation of how that option works. The interface comes in English and Korean, in three widget sizes.
 
 ## Requirements
 
@@ -106,7 +106,7 @@ Create them in Macro Studio's **Visual Workflows** tab. Capture something that a
 
 ### Anti-AFK
 
-GFN disconnects after about eight idle minutes. Turn on the anti-AFK button in the F9 popup's toolbar to move the mouse slightly at intervals (every five minutes). It waits while you are playing. **Settings → Anti-AFK → Keep GFN alive** sets how far it may go. **Always** switches to GFN for about a second even when it is behind other windows or on another virtual desktop, then switches back. **Not on another desktop** only switches to GFN on the desktop you are using. **Only while GFN is in front** never switches. The widget follows you to whichever desktop you are on.
+GFN disconnects after about eight idle minutes. Turn on the anti-AFK button in the F9 popup's toolbar to move the mouse slightly at intervals (every five minutes). It waits while you are playing. **Settings → Anti-AFK → Where anti-AFK works** sets how far it may go. **Always** switches to GFN for about a second even when it is behind other windows or on another virtual desktop, then switches back. **Only on the desktop you are using** only switches to GFN on the desktop you are using. **Only while GFN is in front** never switches. The widget follows you to whichever desktop you are on.
 
 ### VPN (optional)
 
@@ -129,7 +129,7 @@ Turn on **Settings → Discord → Show the game on Discord** to put the game yo
 
 If you run another game inside a GFN game, select the controller button at the bottom of the F9 popup and search for that game by name or ID. The choice is remembered for each GFN game, and you can also choose **Do not show**.
 
-Under **Show as**, **The game's own ID** shows games on Discord's game list through their own ID. **GFN Flow ID** shows every game through an application you create in the [Discord developer portal](https://discord.com/developers/applications), and can also show names that are not on the list. It never needs a token or client secret.
+Under **Show as**, **As the game** shows games on Discord's list with their own ID and icon, with nothing to set up. **Through your own Discord app** shows every game through an application you create in the [Discord developer portal](https://discord.com/developers/applications), and can also show names that are not on the list. It never needs a token or client secret.
 
 ### Game detection and the blacklist
 
