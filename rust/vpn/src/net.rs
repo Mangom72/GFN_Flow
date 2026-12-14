@@ -211,7 +211,11 @@ impl Drop for Internet {
 
 /// GET a JSON document over HTTPS, at most 2 MB.
 pub fn https_json(host: &str, path: &str) -> Result<Value> {
-    const LIMIT: usize = 2_000_000;
+    plain(serde_json::from_slice(&https_get(host, path, 2_000_000)?))
+}
+
+/// The body of an HTTPS GET, up to `limit` bytes.
+pub fn https_get(host: &str, path: &str, limit: usize) -> Result<Vec<u8>> {
     let handle = |raw: *mut core::ffi::c_void| if raw.is_null() { Err(Error::msg(FAILED)) } else { Ok(Internet(raw)) };
     let check = |ok: i32| if ok == 0 { Err(Error::msg(FAILED)) } else { Ok(()) };
     let (agent, host, verb, path) = (wide("MacroStudio/1.0"), wide(host), wide("GET"), wide(path));
@@ -220,6 +224,9 @@ pub fn https_json(host: &str, path: &str) -> Result<Value> {
         let session =
             handle(WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, std::ptr::null(), std::ptr::null(), 0))?;
         check(WinHttpSetTimeouts(session.0, 12000, 12000, 12000, 12000))?;
+        // Optional: without it the body just arrives uncompressed.
+        let formats = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
+        WinHttpSetOption(session.0, WINHTTP_OPTION_DECOMPRESSION, (&raw const formats).cast(), 4);
         let server = handle(WinHttpConnect(session.0, host.as_ptr(), 443, 0))?;
         let request = handle(WinHttpOpenRequest(
             server.0,
@@ -252,12 +259,12 @@ pub fn https_json(host: &str, path: &str) -> Result<Value> {
                 break;
             }
             body.extend_from_slice(&buffer[..count as usize]);
-            if body.len() > LIMIT {
-                bail!("VPN server response is too large.");
+            if body.len() > limit {
+                bail!("{FAILED}");
             }
         }
     }
-    plain(serde_json::from_slice(&body))
+    Ok(body)
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HWND_TOPMOST, IsWindowVisible, SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SetWindowPos,
+    GetCursorPos, HWND_BOTTOM, HWND_TOPMOST, IsWindowVisible, SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SetWindowPos,
     ShowWindowAsync,
 };
 
@@ -53,9 +53,22 @@ pub fn placement(width: i32, height: i32) -> (i32, i32, i32, i32) {
     }
 }
 
+/// Debug builds: GFN_FLOW_BEHIND shows the popup behind every other window and never takes the focus, so
+/// pages can be checked with snapshots while someone uses the PC.
+fn behind() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("GFN_FLOW_BEHIND").is_some()
+}
+
 pub fn show(width: i32, height: i32) {
     let Some(hwnd) = handle() else { return };
     let (x, y, w, h) = placement(width, height);
+    if behind() {
+        unsafe {
+            SetWindowPos(hwnd, HWND_BOTTOM, x, y, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            ShowWindowAsync(hwnd, SW_SHOWNA);
+        }
+        return;
+    }
     unsafe {
         SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
         ShowWindowAsync(hwnd, SW_SHOWNA);
@@ -66,7 +79,15 @@ pub fn show(width: i32, height: i32) {
     while unsafe { IsWindowVisible(hwnd) } == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    gfn_windows::window::bring_to_front(hwnd);
+    focus();
+}
+
+pub fn focus() {
+    if let Some(hwnd) = handle()
+        && !behind()
+    {
+        gfn_windows::window::bring_to_front(hwnd);
+    }
 }
 
 /// Resize in place, keeping the top-right corner.
@@ -76,7 +97,8 @@ pub fn resize(width: i32, height: i32) {
         return;
     }
     let (x, y, w, h) = placement(width, height);
-    unsafe { SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
+    let order = if behind() { HWND_BOTTOM } else { HWND_TOPMOST };
+    unsafe { SetWindowPos(hwnd, order, x, y, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
 }
 
 /// Hide at once from the UI thread (no waiting: the UI thread owns the window).

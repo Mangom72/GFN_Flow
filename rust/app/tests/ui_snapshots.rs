@@ -1,7 +1,7 @@
 //! Screen regression check: starts the app on a fresh, empty data folder, opens each page and
 //! compares its snapshot with `tests/ui-golden/<page>.png`.
 //!
-//! It shows real windows and needs the Pretendard font in `assets/fonts`, so it is ignored by
+//! It shows real windows (behind the others) and needs the Pretendard font in `assets/fonts`, so it is ignored by
 //! default: `cargo test -p gfn-flow --test ui_snapshots -- --ignored --test-threads=1`.
 //! `GFN_UPDATE_SNAPSHOTS=1` rewrites the golden images after an intended change; a mismatch
 //! leaves the new image and a diff in `target/ui-snap-diff`.
@@ -36,8 +36,9 @@ impl App {
         app
     }
 
-    fn env_of(dir: &Path) -> [(&'static str, PathBuf); 2] {
-        [("GFN_FLOW_CONFIG", dir.join("config")), ("GFN_FLOW_STATE", dir.join("local/state"))]
+    fn env_of(dir: &Path) -> [(&'static str, PathBuf); 3] {
+        // Behind the other windows, so the check does not take the focus from whoever uses the PC.
+        [("GFN_FLOW_CONFIG", dir.join("config")), ("GFN_FLOW_STATE", dir.join("local/state")), ("GFN_FLOW_BEHIND", "1".into())]
     }
 
     fn send(&mut self, action: &str) -> bool {

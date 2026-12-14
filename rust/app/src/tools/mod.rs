@@ -1,6 +1,7 @@
 //! Utilities beside macros: anti-AFK, VPN, Mobile Hotspot and restarting GeForce NOW.
 
 pub mod afk;
+pub mod discord;
 pub mod hotspot;
 pub mod restart;
 pub mod vpn;

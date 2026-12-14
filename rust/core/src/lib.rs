@@ -5,6 +5,7 @@
 
 pub mod calibration;
 pub mod detection;
+pub mod discord;
 pub mod error;
 pub mod history;
 pub mod i18n;

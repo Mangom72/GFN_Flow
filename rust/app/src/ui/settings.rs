@@ -17,7 +17,7 @@ use crate::model::CaptureOwner;
 const SHORTCUT_TITLES: [(&str, &str); 4] =
     [("picker", "Open / stop macros"), ("vpn", "VPN on / off"), ("afk", "Anti-AFK on / off"), ("hotspot", "Toggle hotspot")];
 
-const INFO: [(&str, &str); 8] = [
+const INFO: [(&str, &str); 10] = [
     ("Page animations", "Slides between pages in this popup. Off: pages switch instantly."),
     ("Widget size", "Size of this F9 popup. Compact suits small screens; Large shows more macros at once."),
     (
@@ -37,6 +37,14 @@ const INFO: [(&str, &str); 8] = [
         "Anti-AFK moves the mouse slightly every 5 minutes, because GFN disconnects after about 8 idle minutes. It waits while you are playing. Always: if GFN is behind other windows or on another virtual desktop, it switches there for about a second and back. Not on another desktop: only switches to GFN on the desktop you are using. Only while GFN is in front: never switches.",
     ),
     (
+        "Show the game on Discord",
+        "Your Discord status shows the game you play in GFN instead of GeForce NOW. Turn off Discord in GeForce NOW's own settings, or both appear. If you run another game inside a GFN game, choose it with the controller button in the F9 popup.",
+    ),
+    (
+        "Show as",
+        "The game's own ID: Discord shows the game with its own icon, as if it ran on this PC. GFN Flow ID: every game is shown through your GFN Flow application, created at discord.com/developers. It can also show names that Discord does not list.",
+    ),
+    (
         "Background input",
         "Experimental. Macros send their clicks and keys straight to the GFN window instead of moving your mouse, so you can keep using the mouse while one runs. The GFN window must stay open (not minimized). If the game ignores this input, turn it off.",
     ),
@@ -49,6 +57,7 @@ const INFO: [(&str, &str); 8] = [
 #[derive(Default)]
 pub struct State {
     vpn: super::vpn::State,
+    discord: super::discord::Panel,
     target: Option<String>,
     status: String,
     notice: String,
@@ -83,7 +92,7 @@ impl State {
                 });
             });
         });
-        if self.target.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if self.target.is_none() && !self.discord.chooser.is_open() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.leave(page);
         }
         // The notice and "Saved automatically" sit under the scrolled content (pack_end).
@@ -144,6 +153,12 @@ impl State {
         self.choice(ui, page, "Keep GFN alive", "afk_scope", &AFK_SCOPES);
         bar_section(ui, &page.tr("Game detection"), Some(&page.tr(info("Game detection"))));
         self.games(ui, page);
+        bar_section(ui, &page.tr("Discord"), None);
+        self.toggle(ui, page, "Show the game on Discord", "discord");
+        if page.m.settings.bool("discord") {
+            self.choice(ui, page, "Show as", "discord_app", &gfn_core::discord::APPS);
+            self.discord.ui(ui, page);
+        }
         self.vpn.ui(ui, page);
         self.shortcuts(ui, page);
         bar_section(ui, &page.tr("Experimental"), None);

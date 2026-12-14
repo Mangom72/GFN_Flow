@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use crate::discord;
 use crate::library::atomic_write;
 use crate::{Error, Result};
 
@@ -26,8 +27,8 @@ pub const F9_SCOPES: [(&str, &str); 4] = [
     ("game", "When a GFN game is running"),
 ];
 /// background_input is the Rust build's own (Python leaves it out of settings.json on saving).
-const BOOLEAN_KEYS: [&str; 6] =
-    ["animations", "first_f9", "reopen_after_macro", "afk_background", "afk_compact", "background_input"];
+const BOOLEAN_KEYS: [&str; 7] =
+    ["discord", "animations", "first_f9", "reopen_after_macro", "afk_background", "afk_compact", "background_input"];
 
 /// A shortcut as (modifier mask, virtual key): Alt=1, Ctrl=2, Shift=4; F1 = 0x70.
 pub type Chord = (u32, u32);
@@ -106,7 +107,8 @@ fn defaults() -> Map<String, Value> {
     let Value::Object(map) = json!({
         "language": "en", "animations": true, "size": "standard", "f9_scope": "always",
         "first_f9": true, "reopen_after_macro": true, "afk_background": true, "afk_scope": "always",
-        "afk_compact": false, "background_input": false, "shortcuts": default_shortcuts(),
+        "afk_compact": false, "background_input": false, "discord": false, "discord_app": "game",
+        "discord_app_id": "", "discord_games": {}, "discord_recent": [], "shortcuts": default_shortcuts(),
     }) else {
         unreachable!()
     };
@@ -124,6 +126,10 @@ pub fn valid(key: &str, value: &Value) -> bool {
         "f9_scope" => one_of(&F9_SCOPES, value),
         "afk_scope" => one_of(&AFK_SCOPES, value),
         "size" => one_of(&SIZES, value),
+        "discord_app" => one_of(&discord::APPS, value),
+        "discord_app_id" => value.as_str().is_some_and(|id| id.is_empty() || discord::is_id(id)),
+        "discord_games" => discord::valid_saved(value),
+        "discord_recent" => discord::valid_recent(value),
         "shortcuts" => {
             let Some(map) = value.as_object() else { return false };
             let expected: Vec<&str> = SHORTCUT_ACTIONS.iter().map(|(a, _)| *a).collect();

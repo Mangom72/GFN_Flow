@@ -133,6 +133,7 @@ fn run(initial: Option<String>) {
             report: tools::vpn_servers::load_report(&tools::vpn_servers::report_path()),
             ..Default::default()
         },
+        discord: model::DiscordPanel::default(),
         visual: model::Visual::open(&config.join("library.json")),
         nav: Vec::new(),
         record_new: false,

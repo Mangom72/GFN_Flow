@@ -18,6 +18,7 @@ pub struct State {
     latency_hover: bool,
     /// The status popover pinned by clicking the (i) button.
     status_pinned: bool,
+    discord: super::discord::Chooser,
 }
 
 struct Row {
@@ -44,7 +45,7 @@ impl State {
         }
         super::status(ui, page);
         // Keyboard: arrows select, Enter runs, Esc closes; the restart card takes them while open.
-        if !self.confirm_restart {
+        if !self.confirm_restart && !self.discord.is_open() {
             self.keyboard(ui, page, &rows);
         }
         let selected = self.selected.as_ref().and_then(|id| rows.iter().find(|r| &r.id == id));
@@ -119,6 +120,7 @@ impl State {
         if self.confirm_restart {
             self.restart_confirmation(ui, page);
         }
+        self.discord.ui(ui, page);
     }
 
     fn header(&mut self, ui: &mut egui::Ui, page: &mut Page) {
@@ -258,6 +260,15 @@ impl State {
             let class = (afk == Some(true)).then_some(TOOL_ACTIVE);
             if icon_button_class(ui, "input-mouse", &page.tr(afk_title), can, class).clicked() {
                 page.cmd(Command::Afk);
+            }
+            if page.m.settings.bool("discord") {
+                let title = page.m.discord.title.clone();
+                let tip = format!("{}\n{}", page.tr("Game to show on Discord"), super::discord::status_text(page));
+                let class = (!page.m.discord.shown.is_empty()).then_some(TOOL_ACTIVE);
+                let response = icon_button_class(ui, "input-gaming", "", !title.is_empty(), class);
+                if response.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+                    self.discord.open(title);
+                }
             }
             let calibratable = page.m.game.as_ref().is_some_and(|g| gfn_core::profiles::detect_profile(&page.m.legacy.profiles, &g.0.title).is_some());
             let more = egui::Button::image(icon(ui.ctx(), "view-more"));

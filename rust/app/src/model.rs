@@ -156,6 +156,19 @@ impl Default for VpnPanel {
     }
 }
 
+/// What Discord shows, for Settings and the picker.
+#[derive(Default)]
+pub struct DiscordPanel {
+    /// Discord's game list; None until loaded.
+    pub catalog: Option<std::sync::Arc<gfn_core::discord::Catalog>>,
+    /// The window title of the GFN game the status is about; empty without one.
+    pub title: String,
+    /// The game Discord shows; empty when it shows none.
+    pub shown: String,
+    /// Why it shows none.
+    pub status: &'static str,
+}
+
 /// Something an image tool produced for the workflow editor, tagged with its request.
 pub enum Delivered {
     /// A capture of the game, scaled to the reference size, to crop.
@@ -242,6 +255,7 @@ pub struct Model {
     /// A message for the editor's recording panel.
     pub record_notice: Option<String>,
     pub vpn_panel: VpnPanel,
+    pub discord: DiscordPanel,
     pub visual: Visual,
     /// Controller navigation for the popup, applied as key presses on the next frame.
     pub nav: Vec<Nav>,

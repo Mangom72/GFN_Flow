@@ -39,12 +39,23 @@ use serde_json::json;
 use crate::model::{CaptureOwner, Delivered, LoginChoice, Model, Outcome, Playback, RecordRequest, RecordResult, Recording, View};
 use crate::popup;
 use crate::tools::afk::{Afk, Scope};
+use crate::tools::discord::{self, Discord};
 use crate::tools::{elapsed_text, hotspot, restart, vpn, vpn_servers};
 
 const SCAN_EVERY: Duration = Duration::from_millis(500);
 const TICK: Duration = Duration::from_millis(100);
 const RESULT_HOLD: Duration = Duration::from_secs(3);
 const DEFAULT_MESSAGE: &str = "Open a GFN game to run its macros, or open the library to create one.";
+
+/// How long a game stays on Discord after its window title is gone.
+const DISCORD_GRACE: Duration = Duration::from_secs(10);
+
+struct DiscordSession {
+    title: String,
+    name: String,
+    start: u64,
+    seen: Instant,
+}
 
 /// What the UI asks the controller to do.
 #[derive(Debug, Clone)]
@@ -113,6 +124,8 @@ pub enum Event {
     VisualTested(std::result::Result<Option<Detection>, String>),
     VisualImported { token: u64, result: std::result::Result<RgbImage, String> },
     FileChosen { exporting: bool, path: String },
+    DiscordList(std::result::Result<gfn_core::discord::Catalog, String>),
+    DiscordStatus(discord::Status),
 }
 
 /// Something that wakes the UI to draw the model again.
@@ -154,6 +167,11 @@ pub struct Controller {
     /// Game sessions that already ran a workflow (workflow-sessions.json): an automatic
     /// workflow starts once per session.
     claims: BTreeSet<String>,
+    discord: Option<Discord>,
+    /// The game Discord shows: its window title, the shown name, since when, and when it was last seen.
+    discord_session: Option<DiscordSession>,
+    discord_loading: bool,
+    discord_list_after: Instant,
     gamepads: Gamepads,
     quit: bool,
 }
@@ -257,6 +275,10 @@ impl Controller {
             visual_cancel: None,
             visual_game: None,
             claims: load_claims(),
+            discord: None,
+            discord_session: None,
+            discord_loading: false,
+            discord_list_after: Instant::now(),
             gamepads: Gamepads::new(),
             quit: false,
         }
@@ -470,7 +492,7 @@ impl Controller {
             Event::DialogClosed => {
                 self.lock().vpn_panel.dialog = false;
                 if popup::is_visible() {
-                    gfn_windows::window::bring_to_front(popup::handle().unwrap_or(std::ptr::null_mut()));
+                    popup::focus();
                 }
             }
             Event::VisualProgress { state, step, message } => {
@@ -533,6 +555,23 @@ impl Controller {
                 }
                 self.changed();
             }
+            Event::DiscordList(result) => {
+                self.discord_loading = false;
+                match result {
+                    Ok(catalog) => self.lock().discord.catalog = Some(Arc::new(catalog)),
+                    Err(error) => {
+                        eprintln!("{error}");
+                        self.discord_list_after = Instant::now() + Duration::from_secs(120);
+                        self.discord_shows("", "Discord's game list could not be downloaded.");
+                    }
+                }
+            }
+            Event::DiscordStatus(status) => match status {
+                discord::Status::Shown(name) => self.discord_shows(&name, ""),
+                discord::Status::NotRunning => self.discord_shows("", "Discord is not running."),
+                discord::Status::Refused => self.discord_shows("", "Discord did not accept this ID."),
+                discord::Status::Cleared => {}
+            },
             Event::VpnStatus(status) => {
                 self.status_polling = false;
                 let mut m = self.lock();
@@ -836,7 +875,7 @@ impl Controller {
         }
         let (width, height) = self.size_for(view);
         popup::resize(width, height);
-        gfn_windows::window::bring_to_front(popup::handle().unwrap_or(std::ptr::null_mut()));
+        popup::focus();
         if view == View::Settings {
             self.vpn_profiles(b'p', None);
         }
@@ -1037,7 +1076,7 @@ impl Controller {
             m.requested_view = Some(View::Studio);
         }
         self.show_popup();
-        gfn_windows::window::bring_to_front(popup::handle().unwrap_or(std::ptr::null_mut()));
+        popup::focus();
     }
 
     // ----- recording -----
@@ -2539,6 +2578,7 @@ impl Controller {
             self.update_calibration_hud();
             self.watch_vpn();
             self.run_schedules();
+            self.update_discord();
             trace("status");
             let visible = popup::is_visible();
             let every = if visible { Duration::from_secs(3) } else { Duration::from_secs(15) };
@@ -2581,6 +2621,88 @@ impl Controller {
                 hud.hide();
             }
             self.lock().playback.finished_at = None;
+        }
+    }
+
+    // ----- Discord status -----
+
+    fn discord_shows(&self, shown: &str, status: &'static str) {
+        let mut m = self.lock();
+        if m.discord.shown != shown || m.discord.status != status {
+            m.discord.shown = shown.into();
+            m.discord.status = status;
+            drop(m);
+            self.changed();
+        }
+    }
+
+    /// Tell Discord which game GFN runs, or clear it. Runs with every window scan.
+    fn update_discord(&mut self) {
+        let (enabled, title, catalog) = {
+            let m = self.lock();
+            let last = m.sessions.last_address.as_ref().and_then(|a| m.sessions.games.get(a));
+            let game = last.into_iter().chain(m.sessions.games.values()).find(|(w, _)| w.is_gfn_window());
+            (m.settings.bool("discord"), game.map(|(w, _)| w.title.clone()), m.discord.catalog.clone())
+        };
+        if !enabled {
+            if let Some(discord) = &mut self.discord {
+                discord.show(None);
+            }
+            self.discord_session = None;
+            self.discord_shows("", "");
+            return;
+        }
+        // The title can be missing for a moment while a game loads.
+        let title = title.or_else(|| self.discord_session.as_ref().filter(|s| s.seen.elapsed() < DISCORD_GRACE).map(|s| s.title.clone()));
+        let found = title.clone().unwrap_or_default();
+        if self.lock().discord.title != found {
+            self.lock().discord.title = found;
+            self.changed();
+        }
+        let Some(catalog) = catalog else {
+            if !self.discord_loading && Instant::now() >= self.discord_list_after {
+                self.discord_loading = true;
+                self.discord_shows("", "Loading Discord's game list…");
+                let events = self.events.clone();
+                std::thread::spawn(move || {
+                    let _ = events.send(Event::DiscordList(discord::load_catalog().map_err(|e| e.to_string())));
+                });
+            }
+            return;
+        };
+        let Some(title) = title else {
+            self.discord_session = None;
+            if let Some(discord) = &mut self.discord {
+                discord.show(None);
+            }
+            self.discord_shows("", "Open a GFN game to show it on Discord.");
+            return;
+        };
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(1);
+        let mut presence = gfn_core::discord::presence(&self.lock().settings, &title, &catalog, now);
+        let name = presence.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+        // The clock restarts when another game is shown.
+        let start = self.discord_session.as_ref().filter(|s| s.title == title && s.name == name).map(|s| s.start).unwrap_or(now);
+        let live = self.lock().sessions.games.values().any(|(w, _)| w.title == title);
+        let seen = if live { Instant::now() } else { self.discord_session.as_ref().map(|s| s.seen).unwrap_or_else(Instant::now) };
+        self.discord_session = Some(DiscordSession { title, name, start, seen });
+        match &mut presence {
+            Ok(presence) => {
+                presence.start = start;
+                let events = self.events.clone();
+                let discord = self.discord.get_or_insert_with(|| {
+                    Discord::start(move |status| {
+                        let _ = events.send(Event::DiscordStatus(status));
+                    })
+                });
+                discord.show(Some(presence.clone()));
+            }
+            Err(problem) => {
+                if let Some(discord) = &mut self.discord {
+                    discord.show(None);
+                }
+                self.discord_shows("", problem.message());
+            }
         }
     }
 
@@ -2642,6 +2764,8 @@ fn describe(event: &Event) -> String {
         Event::VisualFinished => "visual finished".into(),
         Event::VisualImage { result, .. } => format!("visual image {}", if result.is_ok() { "ok" } else { "error" }),
         Event::VisualTested(result) => format!("visual tested {result:?}"),
+        Event::DiscordList(result) => format!("discord list {}", if result.is_ok() { "ok" } else { "error" }),
+        Event::DiscordStatus(status) => format!("discord {status:?}"),
         Event::FileChosen { exporting, .. } => format!("file chosen (export {exporting})"),
         Event::VisualImported { result, .. } => format!("visual imported {}", if result.is_ok() { "ok" } else { "error" }),
     }

@@ -38,6 +38,7 @@ Playing through GeForce NOW (GFN) often means repeating the same sign-in and men
 | **Visual workflows** | When a chosen image appears on the game screen, click it, press a key, or run a macro. |
 | **Anti-AFK** | Moves the mouse slightly at intervals so GFN does not disconnect you for inactivity. |
 | **VPN profiles** | Save WireGuard profiles by provider and country and toggle the active one with F10. |
+| **Discord status** | Show the game you are playing on Discord instead of GeForce NOW, or choose which game to show. |
 | **Game detection** | Review detected games and send the ones you never want detected to the blacklist. |
 
 Hover any ⓘ in Settings for a short explanation of how that option works. The interface comes in English and Korean, in three widget sizes.
@@ -122,6 +123,14 @@ WireGuard and the GFN Flow VPN service need administrator access only for the fi
 
 </details>
 
+### Discord status
+
+Turn on **Settings → Discord → Show the game on Discord** to put the game you play in GFN on the first line of your Discord status. It is off by default. Turn off Discord under the connections in GeForce NOW's own settings, or both GeForce NOW and the game appear.
+
+If you run another game inside a GFN game, select the controller button at the bottom of the F9 popup and search for that game by name or ID. The choice is remembered for each GFN game, and you can also choose **Do not show**.
+
+Under **Show as**, **The game's own ID** shows games on Discord's game list through their own ID. **GFN Flow ID** shows every game through an application you create in the [Discord developer portal](https://discord.com/developers/applications), and can also show names that are not on the list. It never needs a token or client secret.
+
 ### Game detection and the blacklist
 
 GFN Flow remembers each game it detects so you can choose it for macros. In **Settings → Game detection**, use **Delete detected game** to move a game you never want detected to the blacklist, and restore it from there later. Its macros are kept.
@@ -159,6 +168,7 @@ Turn off **Page animations** for instant switching. [View the editor screenshot]
 - Account IDs and passwords are stored in Windows Credential Manager. A saved password is never shown in the editor again.
 - Macro exports omit account names, extra account profiles, and passwords. **Type text** actions are exported as written, so put sign-in details in the saved-credential actions.
 - The recording notice masks letter keys in its last-action line. Recorded input stays in memory until you save.
+- **Show the game on Discord** makes the game you play visible to others in your Discord status. It is passed only to the Discord app on this PC. The game list is downloaded from discord.com once a week.
 - VPN `.conf` files contain private keys. Do not post them in public repositories or issues.
 
 ## Troubleshooting

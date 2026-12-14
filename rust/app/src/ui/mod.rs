@@ -1,6 +1,7 @@
 //! The popup's pages, drawn with egui from the shared model: the picker (F9), Macro Studio and
 //! Settings. The UI never blocks: anything slow or system-wide goes to the controller.
 
+mod discord;
 mod picker;
 mod settings;
 mod snapshot;
