@@ -17,7 +17,7 @@ use crate::model::CaptureOwner;
 const SHORTCUT_TITLES: [(&str, &str); 4] =
     [("picker", "Open / stop macros"), ("vpn", "VPN on / off"), ("afk", "Anti-AFK on / off"), ("hotspot", "Toggle hotspot")];
 
-const INFO: [(&str, &str); 10] = [
+const INFO: [(&str, &str); 11] = [
     ("Page animations", "Slides between pages in this popup. Off: pages switch instantly."),
     ("Widget size", "Size of this F9 popup. Compact suits small screens; Large shows more macros at once."),
     (
@@ -43,6 +43,10 @@ const INFO: [(&str, &str); 10] = [
     (
         "Show as",
         "As the game: uses the game's own Discord ID and icon, as if it ran on this PC. Nothing to set up, but the game must be on Discord's list.\nThrough your own Discord app: can show any name. You create a free app on Discord's website and enter its Application ID.",
+    ),
+    (
+        "Use the chosen name in the F9 popup",
+        "When you chose another game to show on Discord, the F9 popup title shows that name too, such as \"My mod macros\". Macros still belong to the GFN game.",
     ),
     (
         "Run macros without moving your mouse",
@@ -160,6 +164,7 @@ impl State {
             self.discord.ui(ui, page);
             self.choice(ui, page, "Show as", "discord_app", &gfn_core::discord::APPS);
             self.discord.own_app(ui, page);
+            self.toggle(ui, page, "Use the chosen name in the F9 popup", "discord_popup_name");
         }
         self.vpn.ui(ui, page);
         self.shortcuts(ui, page);

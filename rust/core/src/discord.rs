@@ -191,6 +191,18 @@ pub fn choice(settings: &Settings, title: &str) -> Choice {
     settings.get("discord_games").get(game_title(title)).and_then(read_choice).unwrap_or(Choice::Auto)
 }
 
+/// The name the F9 popup shows for a GFN window title: the game chosen for Discord, when Discord
+/// status and "Use the chosen name in the F9 popup" are both on; else None (the popup keeps GFN's name).
+pub fn popup_name(settings: &Settings, title: &str) -> Option<String> {
+    if !settings.bool("discord") || !settings.bool("discord_popup_name") {
+        return None;
+    }
+    match choice(settings, title) {
+        Choice::Game(game) => Some(game.name),
+        _ => None,
+    }
+}
+
 /// The games chosen last, newest first.
 pub fn recent(settings: &Settings) -> Vec<Chosen> {
     settings.get("discord_recent").as_array().into_iter().flatten().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect()
@@ -367,6 +379,23 @@ mod tests {
         assert_eq!(choice(&s, "Host"), Choice::Auto);
         assert!(choose(&mut s, "GeForce NOW", &Choice::Hidden).is_err());
         assert!(choose(&mut s, "Host", &Choice::Game(game("x", "12"))).is_err());
+    }
+
+    #[test]
+    fn the_popup_uses_the_chosen_name_only_when_asked() {
+        let (_dir, mut s) = settings();
+        let chosen = Choice::Game(Chosen { name: "My mod".into(), id: String::new() });
+        choose(&mut s, "GeForce NOW Host", &chosen).unwrap();
+        choose(&mut s, "Other", &Choice::Hidden).unwrap();
+        assert_eq!(popup_name(&s, "Host"), None);
+        s.set("discord", json!(true)).unwrap();
+        assert_eq!(popup_name(&s, "Host"), None);
+        s.set("discord_popup_name", json!(true)).unwrap();
+        assert_eq!(popup_name(&s, "GeForce NOW Host").as_deref(), Some("My mod"));
+        assert_eq!(popup_name(&s, "Other"), None);
+        assert_eq!(popup_name(&s, "Unchosen"), None);
+        s.set("discord", json!(false)).unwrap();
+        assert_eq!(popup_name(&s, "Host"), None);
     }
 
     #[test]

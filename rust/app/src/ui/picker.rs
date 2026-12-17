@@ -136,7 +136,7 @@ impl State {
     fn header(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
-            let title = match page.m.game_title() {
+            let title = match page.m.shown_game_title() {
                 Some(name) => gfn_core::i18n::format(&page.tr("{game} macros"), &[("game", &name)]),
                 None => page.tr("GFN macros"),
             };

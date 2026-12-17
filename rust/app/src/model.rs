@@ -338,8 +338,10 @@ impl Model {
         self.shortcuts.values().filter(|l| !l.is_empty()).cloned().collect()
     }
 
-    pub fn game_title(&self) -> Option<String> {
-        self.game.as_ref().map(|(window, _)| game_name(&window.title))
+    /// The game name for the F9 popup title: the name chosen for Discord when Settings asks for it.
+    pub fn shown_game_title(&self) -> Option<String> {
+        let (window, _) = self.game.as_ref()?;
+        Some(gfn_core::discord::popup_name(&self.settings, &window.title).unwrap_or_else(|| game_name(&window.title)))
     }
 
     pub fn armed(&self) -> bool {

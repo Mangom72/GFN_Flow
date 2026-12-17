@@ -134,7 +134,7 @@ WireGuard and the GFN Flow VPN service need administrator access only for the fi
 
 Turn on **Settings → Discord → Show the game on Discord** to put the game you play in GFN on the first line of your Discord status. It is off by default. Turn off Discord under the connections in GeForce NOW's own settings, or both GeForce NOW and the game appear.
 
-If you run another game inside a GFN game, select the controller button at the bottom of the F9 popup and search for that game by name or ID. The choice is remembered for each GFN game, and you can also choose **Do not show**.
+If you run another game inside a GFN game, select the controller button at the bottom of the F9 popup and search for that game by name or ID. The choice is remembered for each GFN game, and you can also choose **Do not show**. Turn on **Use the chosen name in the F9 popup** to show the chosen name in the F9 popup title as well.
 
 Under **Show as**, **As the game** shows games on Discord's list with their own ID and icon, with nothing to set up. **Through your own Discord app** shows every game through an application you create in the [Discord developer portal](https://discord.com/developers/applications), and can also show names that are not on the list. It never needs a token or client secret.
 

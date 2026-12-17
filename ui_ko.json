@@ -954,5 +954,7 @@
   "Could not read the cursor position.": "마우스 위치를 읽지 못했습니다.",
   "Windows rejected the cursor movement.": "Windows가 마우스 이동을 거부했습니다.",
   "Game focus changed during text input.": "텍스트를 입력하는 중 활성 창이 바뀌었습니다.",
-  "Windows could not start input recording.": "Windows에서 입력 녹화를 시작하지 못했습니다."
+  "Windows could not start input recording.": "Windows에서 입력 녹화를 시작하지 못했습니다.",
+  "Use the chosen name in the F9 popup": "F9 팝업에도 고른 이름 표시",
+  "When you chose another game to show on Discord, the F9 popup title shows that name too, such as \"My mod macros\". Macros still belong to the GFN game.": "Discord에 다른 게임을 표시하도록 골랐다면 F9 팝업 제목에도 그 이름을 표시합니다. 예: ‘My mod 매크로’. 매크로는 그대로 원래 GFN 게임에 속합니다."
 }

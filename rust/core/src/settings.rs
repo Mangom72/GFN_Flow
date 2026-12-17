@@ -27,8 +27,9 @@ pub const F9_SCOPES: [(&str, &str); 4] = [
     ("game", "When a GFN game is running"),
 ];
 /// background_input is the Rust build's own (Python leaves it out of settings.json on saving).
-const BOOLEAN_KEYS: [&str; 7] =
-    ["discord", "animations", "first_f9", "reopen_after_macro", "afk_background", "afk_compact", "background_input"];
+const BOOLEAN_KEYS: [&str; 8] = [
+    "discord", "discord_popup_name", "animations", "first_f9", "reopen_after_macro", "afk_background", "afk_compact", "background_input",
+];
 
 /// A shortcut as (modifier mask, virtual key): Alt=1, Ctrl=2, Shift=4; F1 = 0x70.
 pub type Chord = (u32, u32);
@@ -108,7 +109,7 @@ fn defaults() -> Map<String, Value> {
         "language": "en", "animations": true, "size": "standard", "f9_scope": "always",
         "first_f9": true, "reopen_after_macro": true, "afk_background": true, "afk_scope": "always",
         "afk_compact": false, "background_input": false, "discord": false, "discord_app": "game",
-        "discord_app_id": "", "discord_games": {}, "discord_recent": [], "shortcuts": default_shortcuts(),
+        "discord_app_id": "", "discord_popup_name": false, "discord_games": {}, "discord_recent": [], "shortcuts": default_shortcuts(),
     }) else {
         unreachable!()
     };
