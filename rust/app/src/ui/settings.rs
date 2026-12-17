@@ -62,6 +62,7 @@ const INFO: [(&str, &str); 11] = [
 pub struct State {
     vpn: super::vpn::State,
     discord: super::discord::Panel,
+    cloud: super::cloud::Panel,
     target: Option<String>,
     status: String,
     notice: String,
@@ -166,6 +167,8 @@ impl State {
             self.discord.own_app(ui, page);
             self.toggle(ui, page, "Use the chosen name in the F9 popup", "discord_popup_name");
         }
+        bar_section(ui, &page.tr("Cloud save"), Some(&page.tr(super::cloud::INFO[0].1)));
+        self.cloud.ui(ui, page);
         self.vpn.ui(ui, page);
         self.shortcuts(ui, page);
         bar_section(ui, &page.tr("Experimental"), None);

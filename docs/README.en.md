@@ -39,6 +39,7 @@ Playing through GeForce NOW (GFN) often means repeating the same sign-in and men
 | **Anti-AFK** | Moves the mouse slightly at intervals so GFN does not disconnect you for inactivity. |
 | **VPN profiles** | Save WireGuard profiles by provider and country and toggle the active one with F10. |
 | **Discord status** | Show the game you are playing on Discord instead of GeForce NOW, or choose which game to show. |
+| **Cloud save** | Sign in with Google to keep macros, workflows, settings and game passwords in your Google Drive and use them on other PCs. [Setup](CLOUD.en.md) |
 | **Game detection** | Review detected games and send the ones you never want detected to the blacklist. |
 
 Hover or select any ⓘ in Settings for a short explanation of how that option works. The interface comes in English and Korean, in three widget sizes.
@@ -176,6 +177,7 @@ Turn off **Page animations** for instant switching. [View the editor screenshot]
 - Macro exports omit account names, extra account profiles, and passwords. **Type text** actions are exported as written, so put sign-in details in the saved-credential actions.
 - The recording notice masks letter keys in its last-action line. Recorded input stays in memory until you save.
 - **Show the game on Discord** makes the game you play visible to others in your Discord status. It is passed only to the Discord app on this PC. The game list is downloaded from discord.com once a week.
+- **Cloud save** keeps macros, settings and game passwords in the hidden app folder of your own Google Drive once you sign in. Nothing is uploaded without signing in. [Details](CLOUD.en.md#security)
 - VPN `.conf` files contain private keys. Do not post them in public repositories or issues.
 
 ## Troubleshooting

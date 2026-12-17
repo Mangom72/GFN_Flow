@@ -39,6 +39,8 @@ use serde_json::json;
 use crate::model::{CHOOSE_MESSAGE, CaptureOwner, DEFAULT_MESSAGE, Delivered, LoginChoice, Model, Outcome, Playback, RecordRequest, RecordResult, Recording, View};
 use crate::popup;
 use crate::tools::afk::{Afk, Scope};
+use crate::tools::cloud;
+use gfn_core::cloud::{Force, Outcome as CloudOutcome, Snapshot, Step as CloudStep};
 use crate::tools::discord::{self, Discord};
 use crate::tools::{elapsed_text, hotspot, restart, vpn, vpn_servers};
 
@@ -99,6 +101,25 @@ pub enum Command {
     VisualImport(u64),
     /// Pick a macro export file: (exporting, the current path).
     ChooseFile(bool, String),
+    CloudSignIn,
+    CloudCancelSignIn,
+    CloudSignOut,
+    CloudSync,
+    /// The Google app: client ID and client secret.
+    CloudClient(String, Hidden),
+    CloudPassphrase(Hidden),
+    /// After a conflict: true uses the cloud copy, false keeps this PC's.
+    CloudChoose(bool),
+}
+
+/// A secret in a command; never written to the trace.
+#[derive(Clone)]
+pub struct Hidden(pub String);
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<hidden>")
+    }
 }
 
 pub enum Event {
@@ -126,6 +147,8 @@ pub enum Event {
     FileChosen { exporting: bool, path: String },
     DiscordList(std::result::Result<gfn_core::discord::Catalog, String>),
     DiscordStatus(discord::Status),
+    CloudSignedIn(std::result::Result<String, String>),
+    CloudSynced { result: std::result::Result<Option<CloudStep>, String>, force: Force },
 }
 
 /// Something that wakes the UI to draw the model again.
@@ -172,6 +195,14 @@ pub struct Controller {
     discord_session: Option<DiscordSession>,
     discord_loading: bool,
     discord_list_after: Instant,
+    cloud_cancel: Arc<AtomicBool>,
+    /// When to look for changes again, and when the cloud copy was last checked.
+    cloud_next: Instant,
+    cloud_checked: Option<Instant>,
+    /// A cloud copy to use here once nothing runs and the popup is closed.
+    cloud_pending: Option<CloudStep>,
+    /// The cloud copy of a conflict, kept in the backup folder if this PC's copy replaces it.
+    cloud_conflict: Option<Snapshot>,
     gamepads: Gamepads,
     quit: bool,
 }
@@ -279,6 +310,11 @@ impl Controller {
             discord_session: None,
             discord_loading: false,
             discord_list_after: Instant::now(),
+            cloud_cancel: Arc::new(AtomicBool::new(false)),
+            cloud_next: Instant::now() + Duration::from_secs(10),
+            cloud_checked: None,
+            cloud_pending: None,
+            cloud_conflict: None,
             gamepads: Gamepads::new(),
             quit: false,
         }
@@ -436,6 +472,16 @@ impl Controller {
                             self.lock().test_wheels.push((x, y, dy));
                             self.changed();
                         }
+                    } else if other == "cloud-preview" && cfg!(debug_assertions) {
+                        // Screen checks: the signed-in view with every notice, and no sync.
+                        self.cloud_next = Instant::now() + Duration::from_secs(3600);
+                        let mut m = self.lock();
+                        m.cloud.email = "player@example.com".into();
+                        m.cloud.synced_at = Some(1_766_000_000.0);
+                        m.cloud.conflict = true;
+                        m.cloud.locked = Some(false);
+                        drop(m);
+                        self.changed();
                     } else if let Some(values) = other.strip_prefix("drag:").filter(|_| cfg!(debug_assertions)) {
                         let numbers: Vec<f32> = values.split(',').filter_map(|v| v.parse().ok()).collect();
                         if let Ok(points) = numbers.try_into() {
@@ -584,6 +630,8 @@ impl Controller {
                 discord::Status::Refused => self.discord_shows("", "Discord did not accept this ID."),
                 discord::Status::Cleared => {}
             },
+            Event::CloudSignedIn(result) => self.cloud_signed_in(result),
+            Event::CloudSynced { result, force } => self.cloud_synced(result, force),
             Event::VpnStatus(status) => {
                 self.status_polling = false;
                 let mut m = self.lock();
@@ -682,6 +730,13 @@ impl Controller {
                 self.changed();
             }
             Command::AfkCompact => self.toggle_afk_compact(),
+            Command::CloudSignIn => self.cloud_sign_in(),
+            Command::CloudCancelSignIn => self.cloud_cancel.store(true, Ordering::SeqCst),
+            Command::CloudSignOut => self.cloud_sign_out(),
+            Command::CloudSync => self.cloud_start(Force::None, true),
+            Command::CloudClient(id, secret) => self.cloud_client(id, secret.0),
+            Command::CloudPassphrase(passphrase) => self.cloud_passphrase(passphrase.0),
+            Command::CloudChoose(use_cloud) => self.cloud_choose(use_cloud),
             Command::ArmRecording(request) => self.arm_recording(request),
             Command::CancelRecording => self.cancel_recording(),
             Command::AcknowledgeRecording => self.lock().record_review = false,
@@ -2599,6 +2654,7 @@ impl Controller {
             self.watch_vpn();
             self.run_schedules();
             self.update_discord();
+            self.cloud_tick();
             trace("status");
             let visible = popup::is_visible();
             let every = if visible { Duration::from_secs(3) } else { Duration::from_secs(15) };
@@ -2642,6 +2698,289 @@ impl Controller {
             }
             self.lock().playback.finished_at = None;
         }
+    }
+
+    // ----- Cloud save -----
+
+    /// Read what Settings shows about cloud save: account, Google app and passphrase.
+    fn cloud_refresh(&self) {
+        let has_client = cloud::client(&self.lock().settings).is_some();
+        let (email, has_passphrase) = (cloud::signed_in().unwrap_or_default(), cloud::has_passphrase());
+        let mut m = self.lock();
+        m.cloud.has_client = has_client;
+        m.cloud.has_passphrase = has_passphrase;
+        if !m.cloud.signing_in {
+            m.cloud.email = email;
+        }
+    }
+
+    /// Nothing runs and the popup is closed: a cloud copy can replace this PC's files.
+    fn cloud_can_apply(&self) -> bool {
+        let m = self.lock();
+        !popup::is_visible() && !m.busy && self.visual_cancel.is_none() && m.recording.is_none()
+    }
+
+    /// Runs with every window scan: look for changes now and then, and use a waiting cloud copy.
+    fn cloud_tick(&mut self) {
+        {
+            let m = self.lock();
+            if m.cloud.email.is_empty() || m.cloud.syncing || m.cloud.signing_in {
+                return;
+            }
+        }
+        if self.cloud_pending.is_some() {
+            if self.cloud_can_apply() {
+                let step = self.cloud_pending.take().unwrap();
+                self.cloud_apply(step, false);
+            }
+            return;
+        }
+        let waiting = {
+            let m = self.lock();
+            m.cloud.conflict || m.cloud.locked.is_some()
+        };
+        if waiting || Instant::now() < self.cloud_next {
+            return;
+        }
+        let check = self.cloud_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(300));
+        self.cloud_start(Force::None, check);
+    }
+
+    fn cloud_start(&mut self, force: Force, check: bool) {
+        let settings = {
+            let mut m = self.lock();
+            if m.cloud.email.is_empty() || m.cloud.syncing {
+                return;
+            }
+            m.cloud.syncing = check;
+            m.settings.clone()
+        };
+        self.cloud_next = Instant::now() + Duration::from_secs(30);
+        if check {
+            self.cloud_checked = Some(Instant::now());
+            self.changed();
+        }
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let result = cloud::run(&settings, force, check).map_err(|e| e.to_string());
+            let _ = events.send(Event::CloudSynced { result, force });
+        });
+    }
+
+    fn cloud_synced(&mut self, result: std::result::Result<Option<CloudStep>, String>, force: Force) {
+        let signed_in = {
+            let mut m = self.lock();
+            m.cloud.syncing = false;
+            !m.cloud.email.is_empty()
+        };
+        if !signed_in {
+            return;
+        }
+        let step = match result {
+            Ok(Some(step)) => step,
+            Ok(None) => return,
+            Err(error) => {
+                self.cloud_next = Instant::now() + Duration::from_secs(120);
+                if error == cloud::SIGNED_OUT {
+                    cloud::sign_out();
+                    self.lock().cloud.email.clear();
+                }
+                self.lock().cloud.error = error;
+                self.changed();
+                return;
+            }
+        };
+        {
+            let mut m = self.lock();
+            m.cloud.error.clear();
+            m.cloud.locked = None;
+            m.cloud.conflict = false;
+        }
+        match step.outcome {
+            CloudOutcome::UpToDate | CloudOutcome::Uploaded => {
+                let remote = matches!(step.outcome, CloudOutcome::UpToDate);
+                self.cloud_done(&step, remote);
+            }
+            CloudOutcome::Download(_) => {
+                if force == Force::Download || self.cloud_can_apply() {
+                    self.cloud_apply(step, force == Force::Download);
+                } else {
+                    self.cloud_pending = Some(step);
+                }
+            }
+            CloudOutcome::Conflict(snapshot) => {
+                self.cloud_conflict = Some(*snapshot);
+                self.lock().cloud.conflict = true;
+            }
+            CloudOutcome::Locked { wrong } => self.lock().cloud.locked = Some(wrong),
+        }
+        self.changed();
+    }
+
+    /// Keep the agreed state; `from_cloud`: the passphrase choice follows the cloud copy.
+    fn cloud_done(&mut self, step: &CloudStep, from_cloud: bool) {
+        if let Err(error) = cloud::save_state(&step.state) {
+            self.lock().cloud.error = error.to_string();
+            return;
+        }
+        let mut m = self.lock();
+        m.cloud.synced_at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok().map(|d| d.as_secs_f64());
+        if from_cloud && m.settings.bool("cloud_encrypt") != step.state.encrypted {
+            let _ = m.settings.set("cloud_encrypt", json!(step.state.encrypted));
+        }
+    }
+
+    /// Use the cloud copy here, then load it.
+    fn cloud_apply(&mut self, step: CloudStep, forced: bool) {
+        let CloudOutcome::Download(snapshot) = &step.outcome else { return };
+        let settings = self.lock().settings.clone();
+        // This PC changed while the copy downloaded: compare again first.
+        if !forced && cloud::local_hash(&settings).as_deref() != Some(step.local_hash.as_str()) {
+            self.cloud_next = Instant::now();
+            return;
+        }
+        if let Err(error) = cloud::apply(snapshot, settings.bool("cloud_secrets")) {
+            self.lock().cloud.error = error.to_string();
+            self.changed();
+            return;
+        }
+        self.cloud_reload();
+        self.cloud_done(&step, true);
+        // The state records the cloud copy's hash; anything only this PC has is uploaded next.
+        self.cloud_next = Instant::now();
+        self.lock().message = "Loaded the cloud copy.".into();
+        self.changed();
+    }
+
+    /// Load the library, workflows and settings again after the files changed.
+    fn cloud_reload(&mut self) {
+        let config = paths::config_dir();
+        let legacy = load_legacy();
+        let library = Library::open(config.join("library.json"), legacy.profiles.clone());
+        let settings = gfn_core::settings::Settings::load(config.join("settings.json"));
+        let visual = crate::model::Visual::open(&config.join("library.json"));
+        let shortcuts = settings.shortcuts();
+        {
+            let mut m = self.lock();
+            m.legacy = legacy;
+            match library {
+                Ok(library) => m.library = library,
+                Err(error) => m.message = format!("Detection unavailable: {error}"),
+            }
+            m.settings = settings;
+            m.visual.store = visual.store;
+            m.visual.error = visual.error;
+            m.library.revision += 1;
+        }
+        self.profiles_stamp = profiles_stamp();
+        self.set_shortcuts(shortcuts);
+        self.command(Command::SettingsChanged);
+    }
+
+    fn cloud_sign_in(&mut self) {
+        let client = {
+            let mut m = self.lock();
+            if m.cloud.signing_in {
+                return;
+            }
+            let Some(client) = cloud::client(&m.settings) else {
+                m.cloud.error = "Set up the Google app first.".into();
+                drop(m);
+                self.changed();
+                return;
+            };
+            m.cloud.signing_in = true;
+            m.cloud.error.clear();
+            client
+        };
+        self.changed();
+        self.cloud_cancel.store(false, Ordering::SeqCst);
+        let (events, cancel) = (self.events.clone(), self.cloud_cancel.clone());
+        std::thread::spawn(move || {
+            let _ = events.send(Event::CloudSignedIn(cloud::sign_in(&client, &cancel).map_err(|e| e.to_string())));
+        });
+    }
+
+    fn cloud_signed_in(&mut self, result: std::result::Result<String, String>) {
+        {
+            let mut m = self.lock();
+            m.cloud.signing_in = false;
+            m.cloud.conflict = false;
+            m.cloud.locked = None;
+            match result {
+                Ok(email) => {
+                    m.cloud.email = email;
+                    m.cloud.error.clear();
+                    m.cloud.synced_at = None;
+                }
+                Err(error) => m.cloud.error = error,
+            }
+        }
+        self.cloud_pending = None;
+        self.cloud_conflict = None;
+        self.cloud_checked = None;
+        self.cloud_next = Instant::now();
+        self.changed();
+    }
+
+    fn cloud_sign_out(&mut self) {
+        {
+            let mut m = self.lock();
+            m.cloud.email.clear();
+            m.cloud.error.clear();
+            m.cloud.conflict = false;
+            m.cloud.locked = None;
+            m.cloud.synced_at = None;
+        }
+        self.cloud_pending = None;
+        self.cloud_conflict = None;
+        std::thread::spawn(cloud::sign_out);
+        self.changed();
+    }
+
+    fn cloud_client(&mut self, id: String, secret: String) {
+        let result = {
+            let mut m = self.lock();
+            m.settings.set("cloud_client_id", json!(id.trim())).and_then(|_| cloud::save_client_secret(secret.trim()))
+        };
+        if let Err(error) = result {
+            self.lock().cloud.error = error.to_string();
+        }
+        self.cloud_refresh();
+        self.changed();
+    }
+
+    fn cloud_passphrase(&mut self, passphrase: String) {
+        match cloud::set_passphrase(Some(&passphrase)) {
+            Ok(()) => {
+                let mut m = self.lock();
+                m.cloud.has_passphrase = true;
+                m.cloud.locked = None;
+                m.cloud.error.clear();
+                drop(m);
+                self.cloud_checked = None;
+                self.cloud_start(Force::None, true);
+            }
+            Err(error) => self.lock().cloud.error = error.to_string(),
+        }
+        self.changed();
+    }
+
+    fn cloud_choose(&mut self, use_cloud: bool) {
+        self.lock().cloud.conflict = false;
+        if use_cloud {
+            self.cloud_conflict = None;
+            self.cloud_start(Force::Download, true);
+            return;
+        }
+        if let Some(snapshot) = self.cloud_conflict.take() {
+            if let Err(error) = cloud::keep_cloud_copy(&snapshot) {
+                self.lock().cloud.error = error.to_string();
+                self.changed();
+                return;
+            }
+        }
+        self.cloud_start(Force::Upload, true);
     }
 
     // ----- Discord status -----
@@ -2786,6 +3125,18 @@ fn describe(event: &Event) -> String {
         Event::VisualTested(result) => format!("visual tested {result:?}"),
         Event::DiscordList(result) => format!("discord list {}", if result.is_ok() { "ok" } else { "error" }),
         Event::DiscordStatus(status) => format!("discord {status:?}"),
+        Event::CloudSignedIn(result) => format!("cloud sign-in {}", if result.is_ok() { "ok" } else { "error" }),
+        Event::CloudSynced { result, .. } => match result {
+            Ok(Some(step)) => format!("cloud {}", match step.outcome {
+                CloudOutcome::UpToDate => "up to date",
+                CloudOutcome::Uploaded => "uploaded",
+                CloudOutcome::Download(_) => "download",
+                CloudOutcome::Conflict(_) => "conflict",
+                CloudOutcome::Locked { .. } => "locked",
+            }),
+            Ok(None) => "cloud unchanged".into(),
+            Err(error) => format!("cloud error {error}"),
+        },
         Event::FileChosen { exporting, .. } => format!("file chosen (export {exporting})"),
         Event::VisualImported { result, .. } => format!("visual imported {}", if result.is_ok() { "ok" } else { "error" }),
     }

@@ -9,6 +9,7 @@ pub mod credentials;
 pub mod desktops;
 pub mod gamepad;
 pub mod hotkeys;
+pub mod http;
 pub mod hud;
 pub mod input;
 pub mod paths;

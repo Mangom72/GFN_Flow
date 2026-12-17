@@ -163,6 +163,26 @@ impl Default for VpnPanel {
     }
 }
 
+/// Cloud save, for Settings.
+#[derive(Default)]
+pub struct CloudPanel {
+    /// The signed-in Google account; empty when signed out.
+    pub email: String,
+    pub signing_in: bool,
+    pub syncing: bool,
+    /// The last problem, as an English text to translate; empty when none.
+    pub error: String,
+    /// Unix time of the last sync that finished.
+    pub synced_at: Option<f64>,
+    /// This PC and the cloud copy both changed; the user chooses.
+    pub conflict: bool,
+    /// The cloud copy is locked: Some(true) when this PC's passphrase is wrong.
+    pub locked: Option<bool>,
+    pub has_passphrase: bool,
+    /// A Google app (OAuth client) is set up or built in.
+    pub has_client: bool,
+}
+
 /// What Discord shows, for Settings and the picker.
 #[derive(Default)]
 pub struct DiscordPanel {
@@ -263,6 +283,7 @@ pub struct Model {
     pub record_notice: Option<String>,
     pub vpn_panel: VpnPanel,
     pub discord: DiscordPanel,
+    pub cloud: CloudPanel,
     pub visual: Visual,
     /// Controller navigation for the popup, applied as key presses on the next frame.
     pub nav: Vec<Nav>,

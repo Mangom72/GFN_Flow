@@ -41,7 +41,7 @@ fn main() {
     crash::install();
     let action = std::env::args().nth(1).unwrap_or_else(|| "daemon".into());
     let action = action.trim_start_matches("--").to_string();
-    if action.starts_with("click:") || action.starts_with("wheel:") || (cfg!(debug_assertions) && (action.starts_with("drag:") || action.starts_with("front:") || action.starts_with("text:") || action.starts_with("key:"))) {
+    if action.starts_with("click:") || action.starts_with("wheel:") || (cfg!(debug_assertions) && (action == "cloud-preview" || action.starts_with("drag:") || action.starts_with("front:") || action.starts_with("text:") || action.starts_with("key:"))) {
         std::process::exit(if control::send(&action).is_ok() { 0 } else { 1 });
     }
     if let Some(name) = action.strip_prefix("snap:") {
@@ -143,6 +143,7 @@ fn run(initial: Option<String>) {
             ..Default::default()
         },
         discord: model::DiscordPanel::default(),
+        cloud: model::CloudPanel::default(),
         visual: model::Visual::open(&config.join("library.json")),
         nav: Vec::new(),
         record_new: false,

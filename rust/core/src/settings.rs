@@ -27,8 +27,8 @@ pub const F9_SCOPES: [(&str, &str); 4] = [
     ("game", "When a GFN game is running"),
 ];
 /// background_input is the Rust build's own (Python leaves it out of settings.json on saving).
-const BOOLEAN_KEYS: [&str; 8] = [
-    "discord", "discord_popup_name", "animations", "first_f9", "reopen_after_macro", "afk_background", "afk_compact", "background_input",
+const BOOLEAN_KEYS: [&str; 10] = [
+    "cloud_secrets", "cloud_encrypt", "discord", "discord_popup_name", "animations", "first_f9", "reopen_after_macro", "afk_background", "afk_compact", "background_input",
 ];
 
 /// A shortcut as (modifier mask, virtual key): Alt=1, Ctrl=2, Shift=4; F1 = 0x70.
@@ -110,10 +110,19 @@ fn defaults() -> Map<String, Value> {
         "first_f9": true, "reopen_after_macro": true, "afk_background": true, "afk_scope": "always",
         "afk_compact": false, "background_input": false, "discord": false, "discord_app": "game",
         "discord_app_id": "", "discord_popup_name": false, "discord_games": {}, "discord_recent": [], "shortcuts": default_shortcuts(),
+        "cloud_client_id": "", "cloud_secrets": true, "cloud_encrypt": false,
     }) else {
         unreachable!()
     };
     map
+}
+
+/// A Google OAuth client ID ("….apps.googleusercontent.com"), or empty.
+pub fn valid_client_id(id: &str) -> bool {
+    id.is_empty()
+        || (id.len() <= 200
+            && id.ends_with(".apps.googleusercontent.com")
+            && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')))
 }
 
 fn one_of<T>(table: &[(&str, T)], value: &Value) -> bool {
@@ -131,6 +140,7 @@ pub fn valid(key: &str, value: &Value) -> bool {
         "discord_app_id" => value.as_str().is_some_and(|id| id.is_empty() || discord::is_id(id)),
         "discord_games" => discord::valid_saved(value),
         "discord_recent" => discord::valid_recent(value),
+        "cloud_client_id" => value.as_str().is_some_and(valid_client_id),
         "shortcuts" => {
             let Some(map) = value.as_object() else { return false };
             let expected: Vec<&str> = SHORTCUT_ACTIONS.iter().map(|(a, _)| *a).collect();

@@ -4,6 +4,7 @@
 //! profiles.ini), so both versions read and write the same files.
 
 pub mod calibration;
+pub mod cloud;
 pub mod detection;
 pub mod discord;
 pub mod error;
