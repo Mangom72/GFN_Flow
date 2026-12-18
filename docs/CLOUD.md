@@ -4,7 +4,13 @@
 
 Google 계정으로 로그인하면 매크로, 비주얼 워크플로, 설정, 게임 비밀번호를 Google 드라이브에 저장합니다. 다른 PC에서 같은 계정으로 로그인하면 그대로 불러옵니다.
 
-## 처음 한 번: Google 앱 만들기
+## 바로 로그인
+
+[GitHub 릴리스](https://github.com/Mangom72/GFN_Flow/releases)에서 받은 GFN Flow에는 GFN Flow의 Google 앱이 들어 있습니다. **설정 → 클라우드 저장**에서 **Google로 로그인**을 누르기만 하면 됩니다.
+
+## 직접 빌드한 경우: Google 앱 만들기
+
+직접 빌드했거나 자신의 Google 앱을 쓰려는 경우에만 필요합니다. 빌드할 때 환경 변수 `GFN_FLOW_GOOGLE_CLIENT_ID`와 `GFN_FLOW_GOOGLE_CLIENT_SECRET`을 지정하면 앱에 들어가고, 지정하지 않으면 아래처럼 설정 화면에 붙여 넣으면 됩니다.
 
 GFN Flow가 Google 드라이브에 접근하려면 Google Cloud에 GFN Flow용 앱(OAuth 클라이언트)을 등록해야 합니다. 무료이며 한 번만 하면 됩니다.
 

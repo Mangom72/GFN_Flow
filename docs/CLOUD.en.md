@@ -4,7 +4,13 @@
 
 Sign in with your Google account to save macros, visual workflows, settings and game passwords in your Google Drive. Sign in on another PC with the same account to use them there.
 
-## Once: make a Google app
+## Sign in right away
+
+GFN Flow from the [GitHub releases](https://github.com/Mangom72/GFN_Flow/releases) has GFN Flow's Google app built in. Just select **Sign in with Google** under **Settings → Cloud save**.
+
+## For your own build: make a Google app
+
+This is needed only for your own build or to use your own Google app. Set `GFN_FLOW_GOOGLE_CLIENT_ID` and `GFN_FLOW_GOOGLE_CLIENT_SECRET` when building to put it in the app, or paste it in Settings as below.
 
 GFN Flow needs a Google app (an OAuth client) registered in Google Cloud to reach your Google Drive. It is free and done once.
 

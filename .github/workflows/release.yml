@@ -18,6 +18,9 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
       GFN_MINGW: C:\mingw64\bin
+      # The Google app for cloud save. A desktop app cannot keep its secret, so Google treats it as public.
+      GFN_FLOW_GOOGLE_CLIENT_ID: ${{ secrets.GFN_FLOW_GOOGLE_CLIENT_ID }}
+      GFN_FLOW_GOOGLE_CLIENT_SECRET: ${{ secrets.GFN_FLOW_GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v5
       - name: Install the Rust toolchain
@@ -28,6 +31,7 @@ jobs:
         run: |
           $version = [regex]::Match((Get-Content rust\Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "The tag does not match version $version." }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and -not $env:GFN_FLOW_GOOGLE_CLIENT_ID) { throw "The Google app for cloud save is missing." }
           "VERSION=$version" >> $env:GITHUB_ENV
           .\tools\Build-Release.ps1 -Version $version
       - name: Check the programs without the build tools
