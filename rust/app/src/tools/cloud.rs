@@ -376,11 +376,11 @@ mod tests {
         let mut drive = Drive { base: fake_drive(held.clone()), token: "token".into() };
         let mut local = Snapshot::default();
         local.files.insert("library.json".into(), json!({"macros": [{"id": "m1"}]}).to_string());
-        local.secrets.insert("auto-macro-m1-password".into(), "비밀 pw".into());
+        local.secrets.insert("auto-macro-m1-password".into(), "plain-password-text".into());
         local.images.insert("a.png".into(), "AAEC".into());
         let step = cloud::sync(&mut drive, &CloudState::default(), &local, Some("long enough"), true, Force::None).unwrap();
         assert_eq!(step.outcome, Outcome::Uploaded);
-        assert!(!String::from_utf8_lossy(&held.lock().unwrap().as_ref().unwrap().1).contains("pw"));
+        assert!(!String::from_utf8_lossy(&held.lock().unwrap().as_ref().unwrap().1).contains("plain-password-text"));
         // Another PC with the passphrase gets everything back.
         let fresh = Snapshot::default();
         let step2 = cloud::sync(&mut drive, &CloudState::default(), &fresh, Some("long enough"), false, Force::None).unwrap();
