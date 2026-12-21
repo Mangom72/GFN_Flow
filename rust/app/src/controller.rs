@@ -330,6 +330,8 @@ impl Controller {
 
     /// Start hotkeys, tray and endpoint, then run until Exit.
     pub fn run(mut self) {
+        // The Google sign-in of an earlier start: without it, cloud save would look signed out.
+        self.cloud_refresh();
         trace("hotkeys");
         let sink = self.events.clone();
         let shortcuts = self.lock().settings.shortcuts();
