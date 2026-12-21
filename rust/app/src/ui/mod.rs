@@ -207,11 +207,28 @@ impl eframe::App for App {
             View::Studio => self.studio.ui(ui, &mut page),
             View::Settings => self.settings.ui(ui, &mut page),
         });
+        if page.m.dev {
+            dev_mark(&ctx, &page.tr("Dev build"));
+        }
         // Keep clocks and status fresh while shown.
         if page.m.visible && (page.m.busy || page.m.capture.is_some()) {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
+}
+
+/// The dev copy's mark: an outline round the window and a tag in the top margin.
+fn dev_mark(ctx: &egui::Context, text: &str) {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(0x0de7)));
+    let screen = ctx.content_rect();
+    painter.rect_stroke(screen.shrink(1.0), 0.0, egui::Stroke::new(2.0, DEV), egui::StrokeKind::Inside);
+    let galley = painter.layout_no_wrap(text.to_string(), egui::FontId::proportional(10.0), BACKGROUND);
+    let tag = egui::Rect::from_min_size(
+        egui::pos2(screen.center().x - galley.size().x / 2.0 - 6.0, screen.top()),
+        galley.size() + egui::vec2(12.0, 2.0),
+    );
+    painter.rect_filled(tag, egui::CornerRadius { nw: 0, ne: 0, sw: 4, se: 4 }, DEV);
+    painter.galley(tag.min + egui::vec2(6.0, 1.0), galley, BACKGROUND);
 }
 
 // ----- shared widgets -----

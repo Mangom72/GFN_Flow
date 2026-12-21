@@ -139,6 +139,7 @@ fn run(initial: Option<String>) {
         },
         discord: model::DiscordPanel::default(),
         cloud: model::CloudPanel::default(),
+        dev: std::env::var_os("GFN_FLOW_DEV").is_some(),
         visual: model::Visual::open(&config.join("library.json")),
         nav: Vec::new(),
         record_new: false,

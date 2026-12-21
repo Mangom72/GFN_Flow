@@ -284,6 +284,8 @@ pub struct Model {
     pub vpn_panel: VpnPanel,
     pub discord: DiscordPanel,
     pub cloud: CloudPanel,
+    /// A dev copy started by Run-Dev.local.ps1 (GFN_FLOW_DEV set): the window says so.
+    pub dev: bool,
     pub visual: Visual,
     /// Controller navigation for the popup, applied as key presses on the next frame.
     pub nav: Vec<Nav>,

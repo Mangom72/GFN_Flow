@@ -407,8 +407,9 @@ impl Controller {
     }
 
     fn tooltip(&self) -> String {
-        let key = self.lock().shortcut_name("picker");
-        if key.is_empty() { "GFN Flow".into() } else { format!("GFN Flow · {key}") }
+        let (key, dev) = { let m = self.lock(); (m.shortcut_name("picker"), m.dev) };
+        let name = if dev { "GFN Flow (dev)" } else { "GFN Flow" };
+        if key.is_empty() { name.into() } else { format!("{name} · {key}") }
     }
 
     fn handle(&mut self, event: Event) {

@@ -23,6 +23,8 @@ pub const TEXT: Color32 = Color32::from_rgb(0xee, 0xee, 0xf1);
 pub const MUTED: Color32 = Color32::from_rgb(0xa5, 0xa5, 0xb0);
 pub const ACCENT: Color32 = Color32::from_rgb(0xb4, 0xb0, 0xef);
 pub const DANGER: Color32 = Color32::from_rgb(0xf1, 0x97, 0xa0);
+/// The dev copy's outline and tag.
+pub const DEV: Color32 = Color32::from_rgb(0xf0, 0xb4, 0x5a);
 pub const SUCCESS: Color32 = Color32::from_rgb(0xa5, 0xcc, 0xb4);
 const ACCENT_HOVER: Color32 = Color32::from_rgb(0xc6, 0xc2, 0xfb);
 const ON_ACCENT: Color32 = Color32::from_rgb(0x20, 0x20, 0x27);

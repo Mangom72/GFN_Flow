@@ -1007,5 +1007,6 @@
   "Visual workflow images are too large to save in the cloud.": "비주얼 워크플로 이미지가 너무 커서 클라우드에 저장할 수 없습니다.",
   "The cloud copy is damaged and was not used.": "클라우드 저장본이 손상되어 사용하지 않았습니다.",
   "The cloud copy was saved by a newer GFN Flow. Update GFN Flow first.": "클라우드 저장본을 더 새로운 GFN Flow에서 저장했습니다. 먼저 GFN Flow를 업데이트하십시오.",
-  "Nothing is saved in the cloud yet.": "클라우드에 저장된 내용이 아직 없습니다."
+  "Nothing is saved in the cloud yet.": "클라우드에 저장된 내용이 아직 없습니다.",
+  "Dev build": "개발용"
 }
