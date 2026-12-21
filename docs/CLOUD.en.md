@@ -4,35 +4,12 @@
 
 Sign in with your Google account to save macros, visual workflows, settings and game passwords in your Google Drive. Sign in on another PC with the same account to use them there.
 
-## Sign in right away
+## Sign in
 
-GFN Flow from the [GitHub releases](https://github.com/Mangom72/GFN_Flow/releases) has GFN Flow's Google app built in. Just select **Sign in with Google** under **Settings → Cloud save**.
+1. Under **Settings → Cloud save**, select **Sign in with Google**. In the browser that opens, choose your Google account and allow access.
+2. From then on, saving is automatic. Changes are uploaded within 30 seconds, and changes from other PCs are downloaded within a few minutes.
 
-## For your own build: make a Google app
-
-This is needed only for your own build or to use your own Google app. Set `GFN_FLOW_GOOGLE_CLIENT_ID` and `GFN_FLOW_GOOGLE_CLIENT_SECRET` when building to put it in the app, or paste it in Settings as below.
-
-GFN Flow needs a Google app (an OAuth client) registered in Google Cloud to reach your Google Drive. It is free and done once.
-
-1. Sign in to the [Google Cloud console](https://console.cloud.google.com/) and create a project, for example `GFN Flow`.
-2. Under **APIs & Services → Library**, find **Google Drive API** and select **Enable**.
-3. Open **Google Auth Platform** and select **Get started**.
-   - App name: `GFN Flow`
-   - User support email: your email
-   - Audience: **External**
-   - Enter a contact email, agree to the policy and select **Create**.
-4. Under **Audience**, select **Publish app** so the status is **In production**. In **Testing**, you must sign in again every 7 days.
-5. Under **Clients**, select **Create client** and choose **Desktop app** as the application type. Name it and select **Create**.
-6. Copy the **Client ID** and **Client secret** shown.
-
-## Sign in from GFN Flow
-
-1. In **Settings → Cloud save**, paste the client ID and client secret and select **Save**.
-2. Select **Sign in with Google**. In the browser that opens, choose your Google account and allow access.
-   - If Google warns that it has not verified the app, make sure it is the app you made, then select **Advanced → Go to GFN Flow**.
-3. From then on, saving is automatic. Changes are uploaded within 30 seconds, and changes from other PCs are downloaded within a few minutes.
-
-On another PC, repeat steps 1–2 with the same client ID and client secret.
+On another PC, sign in with the same Google account.
 
 ## What is saved
 
@@ -55,3 +32,12 @@ Everything goes to the hidden app folder of your Google Drive. It does not appea
 ## When both PCs changed
 
 When this PC and the cloud copy both changed, Settings asks which copy to keep. The other copy is kept in `%LOCALAPPDATA%\MacroStudioNative\state\cloud-backup` on this PC (the last 10). Before a cloud copy is used, this PC's files are copied there too.
+
+## For your own build
+
+The Google app used for cloud save is built into GFN Flow from the [GitHub releases](https://github.com/Mangom72/GFN_Flow/releases). To use cloud save in your own build, make a Google app (an OAuth client) in Google Cloud and build it in.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable **Google Drive API** under **APIs & Services → Library**.
+2. In **Google Auth Platform**, select **Get started** with the audience **External**, then select **Publish app** under **Audience** so the status is **In production**.
+3. Under **Clients**, create a client of the type **Desktop app**.
+4. Before building, set `GFN_FLOW_GOOGLE_CLIENT_ID` and `GFN_FLOW_GOOGLE_CLIENT_SECRET` to its client ID and client secret.

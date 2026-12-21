@@ -6,9 +6,6 @@ use serde_json::json;
 use super::{DANGER, MUTED, Page, TEXT, field_label, help, local_time, muted, primary, switch};
 use crate::controller::{Command, Hidden};
 
-const GUIDE_KO: &str = "https://github.com/Mangom72/GFN_Flow/blob/main/docs/CLOUD.md";
-const GUIDE_EN: &str = "https://github.com/Mangom72/GFN_Flow/blob/main/docs/CLOUD.en.md";
-
 pub const INFO: [(&str, &str); 3] = [
     (
         "Cloud save",
@@ -30,9 +27,6 @@ fn info(title: &str) -> &'static str {
 
 #[derive(Default)]
 pub struct Panel {
-    client_id: Option<String>,
-    client_secret: String,
-    editing_client: bool,
     passphrase: String,
     changing_passphrase: bool,
 }
@@ -46,22 +40,15 @@ impl Panel {
         }
         if email.is_empty() {
             muted(ui, page.tr("Sign in with Google to keep your macros and passwords in your Google Drive and use them on other PCs."));
-            if !has_client || self.editing_client {
-                self.client(ui, page, has_client);
+            if !has_client {
+                muted(ui, page.tr(crate::tools::cloud::NO_GOOGLE_APP));
             } else if signing_in {
                 muted(ui, page.tr("Choose your Google account in the browser that opened."));
                 if ui.button(page.tr("Cancel")).clicked() {
                     page.cmd(Command::CloudCancelSignIn);
                 }
-            } else {
-                ui.horizontal(|ui| {
-                    if ui.add(primary(page.tr("Sign in with Google"))).clicked() {
-                        page.cmd(Command::CloudSignIn);
-                    }
-                    if ui.button(page.tr("Change the Google app")).clicked() {
-                        self.editing_client = true;
-                    }
-                });
+            } else if ui.add(primary(page.tr("Sign in with Google"))).clicked() {
+                page.cmd(Command::CloudSignIn);
             }
             return;
         }
@@ -161,40 +148,6 @@ impl Panel {
                 page.cmd(Command::CloudPassphrase(Hidden(std::mem::take(&mut self.passphrase))));
                 self.changing_passphrase = false;
             }
-        });
-    }
-
-    fn client(&mut self, ui: &mut egui::Ui, page: &mut Page, has_client: bool) {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            muted(ui, page.tr("First make a Google app for GFN Flow in Google Cloud. It is free and done once; the guide shows each step."));
-            field_label(ui, page.tr("Client ID"));
-            let saved = page.m.settings.str("cloud_client_id").to_string();
-            let id = self.client_id.get_or_insert(saved);
-            ui.add(egui::TextEdit::singleline(id).hint_text("….apps.googleusercontent.com").desired_width(f32::INFINITY));
-            field_label(ui, page.tr("Client secret"));
-            ui.add(egui::TextEdit::singleline(&mut self.client_secret).password(true).desired_width(f32::INFINITY));
-            let id = id.trim().to_string();
-            let valid = !id.is_empty() && gfn_core::settings::valid_client_id(&id);
-            if !id.is_empty() && !valid {
-                ui.label(RichText::new(page.tr("A client ID ends with .apps.googleusercontent.com.")).color(DANGER).size(11.0));
-            }
-            ui.horizontal(|ui| {
-                if ui.add_enabled(valid, primary(page.tr("Save"))).clicked() {
-                    page.cmd(Command::CloudClient(id.clone(), Hidden(std::mem::take(&mut self.client_secret))));
-                    self.editing_client = false;
-                    self.client_id = None;
-                }
-                let guide = if page.m.settings.language() == "ko" { GUIDE_KO } else { GUIDE_EN };
-                if ui.button(page.tr("Open the guide")).on_hover_text(guide).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(guide));
-                }
-                if has_client && ui.button(page.tr("Cancel")).clicked() {
-                    self.editing_client = false;
-                    self.client_id = None;
-                    self.client_secret.clear();
-                }
-            });
         });
     }
 }

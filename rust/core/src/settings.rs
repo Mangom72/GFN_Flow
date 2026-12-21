@@ -110,19 +110,11 @@ fn defaults() -> Map<String, Value> {
         "first_f9": true, "reopen_after_macro": true, "afk_background": true, "afk_scope": "always",
         "afk_compact": false, "background_input": false, "discord": false, "discord_app": "game",
         "discord_app_id": "", "discord_popup_name": false, "discord_games": {}, "discord_recent": [], "shortcuts": default_shortcuts(),
-        "cloud_client_id": "", "cloud_secrets": true, "cloud_encrypt": false,
+        "cloud_secrets": true, "cloud_encrypt": false,
     }) else {
         unreachable!()
     };
     map
-}
-
-/// A Google OAuth client ID ("….apps.googleusercontent.com"), or empty.
-pub fn valid_client_id(id: &str) -> bool {
-    id.is_empty()
-        || (id.len() <= 200
-            && id.ends_with(".apps.googleusercontent.com")
-            && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')))
 }
 
 fn one_of<T>(table: &[(&str, T)], value: &Value) -> bool {
@@ -140,7 +132,6 @@ pub fn valid(key: &str, value: &Value) -> bool {
         "discord_app_id" => value.as_str().is_some_and(|id| id.is_empty() || discord::is_id(id)),
         "discord_games" => discord::valid_saved(value),
         "discord_recent" => discord::valid_recent(value),
-        "cloud_client_id" => value.as_str().is_some_and(valid_client_id),
         "shortcuts" => {
             let Some(map) = value.as_object() else { return false };
             let expected: Vec<&str> = SHORTCUT_ACTIONS.iter().map(|(a, _)| *a).collect();

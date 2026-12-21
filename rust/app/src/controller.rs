@@ -105,8 +105,6 @@ pub enum Command {
     CloudCancelSignIn,
     CloudSignOut,
     CloudSync,
-    /// The Google app: client ID and client secret.
-    CloudClient(String, Hidden),
     CloudPassphrase(Hidden),
     /// After a conflict: true uses the cloud copy, false keeps this PC's.
     CloudChoose(bool),
@@ -332,6 +330,7 @@ impl Controller {
     pub fn run(mut self) {
         // The Google sign-in of an earlier start: without it, cloud save would look signed out.
         self.cloud_refresh();
+        cloud::forget_own_client();
         trace("hotkeys");
         let sink = self.events.clone();
         let shortcuts = self.lock().settings.shortcuts();
@@ -737,7 +736,6 @@ impl Controller {
             Command::CloudCancelSignIn => self.cloud_cancel.store(true, Ordering::SeqCst),
             Command::CloudSignOut => self.cloud_sign_out(),
             Command::CloudSync => self.cloud_start(Force::None, true),
-            Command::CloudClient(id, secret) => self.cloud_client(id, secret.0),
             Command::CloudPassphrase(passphrase) => self.cloud_passphrase(passphrase.0),
             Command::CloudChoose(use_cloud) => self.cloud_choose(use_cloud),
             Command::ArmRecording(request) => self.arm_recording(request),
@@ -2707,7 +2705,7 @@ impl Controller {
 
     /// Read what Settings shows about cloud save: account, Google app and passphrase.
     fn cloud_refresh(&self) {
-        let has_client = cloud::client(&self.lock().settings).is_some();
+        let has_client = cloud::client().is_some();
         let (email, has_passphrase) = (cloud::signed_in().unwrap_or_default(), cloud::has_passphrase());
         let mut m = self.lock();
         m.cloud.has_client = has_client;
@@ -2886,8 +2884,8 @@ impl Controller {
             if m.cloud.signing_in {
                 return;
             }
-            let Some(client) = cloud::client(&m.settings) else {
-                m.cloud.error = "Set up the Google app first.".into();
+            let Some(client) = cloud::client() else {
+                m.cloud.error = cloud::NO_GOOGLE_APP.into();
                 drop(m);
                 self.changed();
                 return;
@@ -2938,18 +2936,6 @@ impl Controller {
         self.cloud_pending = None;
         self.cloud_conflict = None;
         std::thread::spawn(cloud::sign_out);
-        self.changed();
-    }
-
-    fn cloud_client(&mut self, id: String, secret: String) {
-        let result = {
-            let mut m = self.lock();
-            m.settings.set("cloud_client_id", json!(id.trim())).and_then(|_| cloud::save_client_secret(secret.trim()))
-        };
-        if let Err(error) = result {
-            self.lock().cloud.error = error.to_string();
-        }
-        self.cloud_refresh();
         self.changed();
     }
 

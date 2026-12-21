@@ -15,9 +15,10 @@ use gfn_windows::{http, paths};
 use serde_json::Value;
 
 const REFRESH: &str = "cloud.google-refresh";
-const CLIENT_SECRET: &str = "cloud.google-client-secret";
 const PASSPHRASE: &str = "cloud.passphrase";
+const OLD_CLIENT_SECRET: &str = "cloud.google-client-secret";
 pub const SIGNED_OUT: &str = "Google sign-in expired. Sign in again.";
+pub const NO_GOOGLE_APP: &str = "This copy of GFN Flow has no Google app. Use GFN Flow from the GitHub releases for cloud save.";
 const BACKUPS_KEPT: usize = 10;
 
 /// The Google app (OAuth client) to sign in with.
@@ -27,23 +28,15 @@ pub struct Client {
     pub secret: String,
 }
 
-/// The Google app built into this copy, if its build had one.
-pub fn built_in() -> Option<Client> {
+/// The Google app built into this copy, if its build had one (release builds do).
+pub fn client() -> Option<Client> {
     let id = option_env!("GFN_FLOW_GOOGLE_CLIENT_ID").filter(|id| !id.is_empty())?;
     Some(Client { id: id.into(), secret: option_env!("GFN_FLOW_GOOGLE_CLIENT_SECRET").unwrap_or("").into() })
 }
 
-/// The Google app from Settings, else the built-in one.
-pub fn client(settings: &Settings) -> Option<Client> {
-    let id = settings.str("cloud_client_id").trim();
-    if id.is_empty() {
-        return built_in();
-    }
-    Some(Client { id: id.into(), secret: CredentialStore.get(CLIENT_SECRET).unwrap_or_default() })
-}
-
-pub fn save_client_secret(secret: &str) -> Result<()> {
-    if secret.is_empty() { CredentialStore.delete(CLIENT_SECRET) } else { CredentialStore.store(CLIENT_SECRET, secret) }
+/// Earlier versions could keep a Google app of their own in Windows credentials: no longer used.
+pub fn forget_own_client() {
+    let _ = CredentialStore.delete(OLD_CLIENT_SECRET);
 }
 
 fn state_path() -> PathBuf {
@@ -84,7 +77,7 @@ fn post_form(url: &str, pairs: &[(&str, &str)]) -> Result<Value> {
         match value.get("error").and_then(Value::as_str) {
             Some("invalid_grant") => bail!("{SIGNED_OUT}"),
             Some("invalid_client" | "unauthorized_client") => {
-                bail!("Google did not accept the Google app. Check the client ID and client secret.")
+                bail!("Google did not accept the Google app in this copy. Install the latest GFN Flow from the GitHub releases.")
             }
             _ => bail!("Google sign-in failed. Try again."),
         }
@@ -204,7 +197,7 @@ impl Drive {
             403 if String::from_utf8_lossy(&response.body).contains("SERVICE_DISABLED")
                 || String::from_utf8_lossy(&response.body).contains("accessNotConfigured") =>
             {
-                bail!("Turn on the Google Drive API for your Google app first.")
+                bail!("Google Drive is not turned on for the Google app in this copy.")
             }
             403 => bail!("Google Drive refused the request. Sign out and sign in again."),
             _ => bail!("Google Drive did not answer as expected."),
@@ -241,7 +234,7 @@ pub fn run(settings: &Settings, force: Force, check_cloud: bool) -> Result<Optio
     if force == Force::None && !check_cloud && !state.rev.is_empty() && local.hash() == state.hash && encrypt == state.encrypted {
         return Ok(None);
     }
-    let Some(client) = client(settings) else { bail!("Set up the Google app first.") };
+    let Some(client) = client() else { bail!("{NO_GOOGLE_APP}") };
     let mut drive = Drive { base: cloud::DRIVE.into(), token: access_token(&client)? };
     let passphrase = CredentialStore.get(PASSPHRASE).ok().filter(|p| !p.is_empty());
     cloud::sync(&mut drive, &state, &local, passphrase.as_deref(), encrypt, force).map(Some)
@@ -365,6 +358,12 @@ mod tests {
                 let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", answer.len());
                 stream.write_all(head.as_bytes()).unwrap();
                 stream.write_all(&answer).unwrap();
+                // Close gently: dropping the socket at once can reset it before the client has read
+                // the answer, which made the test fail now and then on a busy PC.
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut rest = [0u8; 256];
+                while matches!(stream.read(&mut rest), Ok(n) if n > 0) {}
             }
         });
         base
