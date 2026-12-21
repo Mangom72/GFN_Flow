@@ -1,5 +1,6 @@
 //! Windows Credential Manager, with the same target names as the Python app
-//! ("MacroStudioNative/<key>", older "MacroStudioWindows/<id>").
+//! ("MacroStudioNative/<key>", older "MacroStudioWindows/<id>"). A run with its own data folder
+//! (a dev or test run) keeps its own entries under "MacroStudioNative.<tag>/<key>".
 
 use gfn_core::library::Secrets;
 use gfn_core::{Error, Result};
@@ -18,7 +19,10 @@ fn target_name(key: &str) -> Result<String> {
     if !valid_key(key) {
         return Err(Error::msg("Invalid credential reference."));
     }
-    Ok(format!("MacroStudioNative/{key}"))
+    Ok(match crate::paths::separate_tag() {
+        Some(tag) => format!("MacroStudioNative.{tag}/{key}"),
+        None => format!("MacroStudioNative/{key}"),
+    })
 }
 
 /// The secret (or the user name, for account entries) at `target`; Ok(None) when missing.
@@ -60,7 +64,9 @@ impl Secrets for CredentialStore {
         if let Some(value) = read(&target_name(key)?, false)? {
             return Ok(value);
         }
-        for (prefix, account) in [("old-account.", true), ("old-password.", false)] {
+        let legacy: &[(&str, bool)] =
+            if crate::paths::separate_tag().is_some() { &[] } else { &[("old-account.", true), ("old-password.", false)] };
+        for &(prefix, account) in legacy {
             if let Some(identity) = key.strip_prefix(prefix) {
                 if (1..=100).contains(&identity.len())
                     && identity.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))

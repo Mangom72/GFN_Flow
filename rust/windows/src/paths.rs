@@ -23,6 +23,16 @@ pub fn state_dir() -> PathBuf {
     env_dir("LOCALAPPDATA").join("MacroStudioNative").join("state")
 }
 
+/// A short tag for a run with its own data folder (GFN_FLOW_STATE set: a dev or test run). It
+/// keeps that run's daemon lock and Windows credentials apart from the installed app's.
+pub fn separate_tag() -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let dir = std::env::var_os("GFN_FLOW_STATE")?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    dir.hash(&mut hasher);
+    Some(format!("{:016x}", hasher.finish()))
+}
+
 /// %LOCALAPPDATA%\MacroStudioNative\runtime: the control endpoint.
 pub fn runtime_dir() -> PathBuf {
     state_dir().parent().map(|p| p.join("runtime")).unwrap_or_else(|| state_dir().join("runtime"))
