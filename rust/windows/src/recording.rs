@@ -110,7 +110,10 @@ unsafe extern "system" fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                     0x207 => state.add(1, 274, 1, MOUSE),
                     0x208 => state.add(1, 274, 0, MOUSE),
                     message @ (0x20b | 0x20c) if high == 1 || high == 2 => {
-                        state.add(1, 274 + high, i32::from(message == 0x20b), MOUSE)
+                        let (vk, down) = (4 + u32::from(high), message == 0x20b);
+                        if !state.shortcut_keys.contains(&vk) || state.record_shortcut_key(vk, down) {
+                            state.add(1, 274 + high, i32::from(down), MOUSE);
+                        }
                     }
                     message @ (0x20a | 0x20e) => {
                         let ticks = high as i16;

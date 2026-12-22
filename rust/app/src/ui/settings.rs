@@ -244,7 +244,7 @@ impl State {
         bar_section(
             ui,
             &page.tr("Shortcuts"),
-            Some(&page.tr("Global keys that work in any app, including GFN.\nOpen / stop macros: opens this popup or stops a running macro.\nVPN on / off: connects or disconnects the VPN.\nAnti-AFK on / off: starts or stops anti-AFK.\nToggle hotspot: turns Windows Mobile Hotspot on or off.\nClear a key to leave it unassigned; Open / stop macros always needs one. Macros can have their own keys in Macro Studio.")),
+            Some(&page.tr("Global keys that work in any app, including GFN.\nOpen / stop macros: opens this popup or stops a running macro.\nVPN on / off: connects or disconnects the VPN.\nAnti-AFK on / off: starts or stops anti-AFK.\nToggle hotspot: turns Windows Mobile Hotspot on or off.\nClear a key to leave it unassigned; Open / stop macros always needs one. Macros can have their own keys in Macro Studio.\nMouse4 is the back side button and Mouse5 the forward one. A side button used here no longer goes back or forward in other apps.")),
         );
         // A key arrives either from the window (unregistered keys) or from the global hotkey
         // layer while capturing (keys this app has registered).
@@ -262,7 +262,7 @@ impl State {
                             self.save(page, &target, String::new());
                         }
                     }
-                    Typed::Other => self.status = "Use F1–F12 with optional Ctrl, Alt or Shift. Esc cancels.".into(),
+                    Typed::Other => self.status = "Use F1–F12 or a mouse side button, with optional Ctrl, Alt or Shift. Esc cancels.".into(),
                 }
             }
         }
@@ -291,14 +291,14 @@ impl State {
                             self.stop(page);
                         } else {
                             self.target = Some(action.to_string());
-                            self.status = "Use F1–F12 with optional Ctrl, Alt or Shift. Esc cancels.".into();
+                            self.status = "Use F1–F12 or a mouse side button, with optional Ctrl, Alt or Shift. Esc cancels.".into();
                             page.cmd(Command::Capture(Some(CaptureOwner::Settings(action.to_string()))));
                         }
                     }
                 });
             });
         }
-        muted(ui, page.tr("Select a shortcut, then press the new key. Backspace clears it."));
+        muted(ui, page.tr("Select a shortcut, then press the new key or mouse side button. Backspace clears it."));
         let warning = if page.m.startup_warning && self.status.is_empty() {
             "Saved shortcuts were unavailable at startup. Check the current shortcuts.".to_string()
         } else {
@@ -321,8 +321,7 @@ impl State {
     }
 
     fn capture(&mut self, page: &mut Page, target: &str, chord: (u32, u32)) {
-        let (modifiers, key) = chord;
-        let candidate = if modifiers <= 7 && (0x70..=0x7b).contains(&key) { shortcut_label(chord) } else { String::new() };
+        let candidate = shortcut_label(chord).unwrap_or_default();
         if let Some(error) = shortcut_error(target, &candidate) {
             self.status = error.into();
             return;

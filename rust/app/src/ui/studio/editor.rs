@@ -1086,9 +1086,9 @@ impl State {
             let typed = page.m.captured.take().map(Typed::Chord).or_else(|| typed_key(ui));
             match typed {
                 Some(Typed::Chord(chord)) => {
-                    let label = if chord.0 <= 7 && (0x70..=0x7b).contains(&chord.1) { shortcut_label(chord) } else { String::new() };
+                    let label = shortcut_label(chord).unwrap_or_default();
                     let error = if label.is_empty() {
-                        Some("Choose F1–F12, with optional Ctrl, Alt or Shift.".to_string())
+                        Some("Choose F1–F12 or a mouse side button, with optional Ctrl, Alt or Shift.".to_string())
                     } else {
                         shortcut_error("macro", &label).map(String::from)
                     };
@@ -1121,7 +1121,7 @@ impl State {
                     draft.shortcut_status.clear();
                     page.cmd(Command::Capture(None));
                 }
-                Some(Typed::Other) => draft.shortcut_status = "Use F1–F12 with optional Ctrl, Alt or Shift. Esc cancels.".into(),
+                Some(Typed::Other) => draft.shortcut_status = "Use F1–F12 or a mouse side button, with optional Ctrl, Alt or Shift. Esc cancels.".into(),
                 None => {}
             }
         }
@@ -1140,7 +1140,7 @@ impl State {
                 let button = egui::Button::new(RichText::new(label).font(font(13.0, 600))).min_size(egui::vec2(110.0, 28.0)).selected(draft.capturing);
                 if ui.add(button).clicked() {
                     draft.capturing = !draft.capturing;
-                    draft.shortcut_status = if draft.capturing { "Use F1–F12 with optional Ctrl, Alt or Shift. Esc cancels.".into() } else { String::new() };
+                    draft.shortcut_status = if draft.capturing { "Use F1–F12 or a mouse side button, with optional Ctrl, Alt or Shift. Esc cancels.".into() } else { String::new() };
                     page.cmd(Command::Capture(draft.capturing.then_some(CaptureOwner::Macro)));
                 }
                 if icon_button(ui, "edit-clear", &page.tr("Clear shortcut"), !draft.m.shortcut.is_empty()).clicked() {

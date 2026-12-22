@@ -706,7 +706,7 @@ impl Controller {
                 m.captured = None;
                 drop(m);
                 if let Some(hotkeys) = &self.hotkeys {
-                    hotkeys.shared.capturing.store(owner.is_some(), std::sync::atomic::Ordering::SeqCst);
+                    hotkeys.set_capturing(owner.is_some());
                 }
                 self.changed();
             }
@@ -908,7 +908,7 @@ impl Controller {
             m.login_choice = None;
             if m.capture.take().is_some()
                 && let Some(hotkeys) = &self.hotkeys {
-                    hotkeys.shared.capturing.store(false, std::sync::atomic::Ordering::SeqCst);
+                    hotkeys.set_capturing(false);
                 }
         }
         popup::hide();

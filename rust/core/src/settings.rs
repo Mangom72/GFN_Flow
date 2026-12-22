@@ -34,12 +34,23 @@ const BOOLEAN_KEYS: [&str; 10] = [
 /// A shortcut as (modifier mask, virtual key): Alt=1, Ctrl=2, Shift=4; F1 = 0x70.
 pub type Chord = (u32, u32);
 
+/// The side buttons of a mouse, by their virtual keys: Mouse4 goes back, Mouse5 forward. The
+/// other buttons and the wheel stay with the game.
+pub const MOUSE_BUTTONS: [(&str, u32); 2] = [("Mouse4", 5), ("Mouse5", 6)];
+
+pub fn is_mouse_chord(chord: Chord) -> bool {
+    MOUSE_BUTTONS.iter().any(|(_, key)| *key == chord.1)
+}
+
 pub fn shortcut_valid_syntax(label: &str) -> bool {
     let mut rest = label;
     for prefix in ["Ctrl+", "Alt+", "Shift+"] {
         if let Some(stripped) = rest.strip_prefix(prefix) {
             rest = stripped;
         }
+    }
+    if MOUSE_BUTTONS.iter().any(|(name, _)| *name == rest) {
+        return true;
     }
     match rest.strip_prefix('F') {
         Some(number) => {
@@ -57,15 +68,28 @@ pub fn shortcut_chord(label: &str) -> Option<Chord> {
     let parts: Vec<&str> = label.split('+').collect();
     let (last, mods) = parts.split_last()?;
     let mask = MODIFIERS.iter().filter(|(name, _)| mods.contains(name)).map(|(_, m)| m).sum();
-    Some((mask, 0x6f + last[1..].parse::<u32>().ok()?))
+    let key = match MOUSE_BUTTONS.iter().find(|(name, _)| name == last) {
+        Some((_, key)) => *key,
+        None => 0x6f + last[1..].parse::<u32>().ok()?,
+    };
+    Some((mask, key))
 }
 
-pub fn shortcut_label(chord: Chord) -> String {
+/// The label of a pressed chord; None when it cannot be a shortcut (another key, or Windows held).
+pub fn shortcut_label(chord: Chord) -> Option<String> {
     let (mask, key) = chord;
+    let name = match MOUSE_BUTTONS.iter().find(|(_, k)| *k == key) {
+        Some((name, _)) => name.to_string(),
+        None if (0x70..=0x7b).contains(&key) => format!("F{}", key - 0x6f),
+        None => return None,
+    };
+    if mask > 7 {
+        return None;
+    }
     let mut parts: Vec<String> =
         MODIFIERS.iter().filter(|(_, m)| mask & m != 0).map(|(name, _)| name.to_string()).collect();
-    parts.push(format!("F{}", key.saturating_sub(0x6f)));
-    parts.join("+")
+    parts.push(name);
+    Some(parts.join("+"))
 }
 
 /// Why `label` cannot be the shortcut for `action`; None when it can.
@@ -74,7 +98,7 @@ pub fn shortcut_error(action: &str, label: &str) -> Option<&'static str> {
         return None;
     }
     if !shortcut_valid_syntax(label) {
-        return Some("Choose F1–F12, with optional Ctrl, Alt or Shift.");
+        return Some("Choose F1–F12 or a mouse side button, with optional Ctrl, Alt or Shift.");
     }
     if !HOOK_SHORTCUTS.contains(&action) && label.rsplit('+').next() == Some("F12") {
         return Some("Windows reserves F12. It can only be used for the hotspot shortcut and macros.");
@@ -250,7 +274,7 @@ mod tests {
 
     #[test]
     fn shortcut_rules() {
-        assert_eq!(shortcut_error("picker", ""), Some("Choose F1–F12, with optional Ctrl, Alt or Shift."));
+        assert_eq!(shortcut_error("picker", ""), Some("Choose F1–F12 or a mouse side button, with optional Ctrl, Alt or Shift."));
         assert_eq!(shortcut_error("vpn", ""), None);
         assert!(shortcut_error("vpn", "F12").is_some());
         assert_eq!(shortcut_error("hotspot", "F12"), None);
@@ -260,7 +284,28 @@ mod tests {
         assert!(shortcut_error("vpn", "F01").is_some());
         assert!(shortcut_error("vpn", "Alt+F4").is_some());
         assert_eq!(shortcut_chord("Ctrl+Alt+F2"), Some((3, 0x71)));
-        assert_eq!(shortcut_label((7, 0x7b)), "Ctrl+Alt+Shift+F12");
+        assert_eq!(shortcut_label((7, 0x7b)).as_deref(), Some("Ctrl+Alt+Shift+F12"));
+        assert_eq!(shortcut_label((3, 0x20)), None);
+        assert_eq!(shortcut_label((8, 0x70)), None);
+    }
+
+    #[test]
+    fn side_buttons_are_shortcuts() {
+        for action in ["picker", "vpn", "afk", "hotspot", "macro"] {
+            assert_eq!(shortcut_error(action, "Mouse4"), None);
+            assert_eq!(shortcut_error(action, "Ctrl+Shift+Mouse5"), None);
+        }
+        for label in ["Mouse1", "Mouse2", "Mouse3", "Mouse6", "mouse4", "Mouse"] {
+            assert!(shortcut_error("macro", label).is_some(), "{label}");
+        }
+        for label in ["Mouse4", "Mouse5", "Ctrl+Alt+Mouse5"] {
+            let chord = shortcut_chord(label).unwrap();
+            assert!(is_mouse_chord(chord));
+            assert_eq!(shortcut_label(chord).as_deref(), Some(label));
+        }
+        assert!(!is_mouse_chord((0, 0x78)));
+        assert!(valid("shortcuts", &json!({"picker": "Mouse4", "vpn": "Ctrl+Mouse4", "afk": "Mouse5", "hotspot": ""})));
+        assert!(!valid("shortcuts", &json!({"picker": "Mouse4", "vpn": "Mouse4", "afk": "", "hotspot": ""})));
     }
 
     #[test]

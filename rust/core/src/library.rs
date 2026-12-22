@@ -163,7 +163,7 @@ fn check_macro_value(value: &Value) -> Result<()> {
     for field in ["source_profile", "user", "credential_key", "account_key", "description", "shortcut"] {
         if object.get(field).is_some_and(|v| !v.is_string()) {
             return Err(Error::msg(if field == "shortcut" {
-                "Macro shortcuts use F1–F12, with optional Ctrl, Alt or Shift.".to_string()
+                "Macro shortcuts use F1–F12 or a mouse side button, with optional Ctrl, Alt or Shift.".to_string()
             } else {
                 format!("{field} must be text.")
             }));
@@ -248,7 +248,7 @@ pub fn validate(m: &Macro) -> Result<()> {
         }
     }
     if shortcut_error("macro", &m.shortcut).is_some() {
-        return Err(Error::msg("Macro shortcuts use F1–F12, with optional Ctrl, Alt or Shift."));
+        return Err(Error::msg("Macro shortcuts use F1–F12 or a mouse side button, with optional Ctrl, Alt or Shift."));
     }
     if m.extra.contains_key("password") {
         return Err(Error::msg("Passwords belong in the keyring, never in macro files."));
@@ -1140,6 +1140,8 @@ mod tests {
         m.auto = true;
         assert_eq!(validate(&m).unwrap_err().to_string(), "First-F9 auto login requires a login macro with one repeat.");
         m.auto = false;
+        m.shortcut = "Mouse4".into();
+        assert!(validate(&m).is_ok());
         m.shortcut = "F13".into();
         assert!(validate(&m).is_err());
         let value = json!({"id": "x", "name": "n", "game": "g", "title_re": "g", "kind": "normal",
