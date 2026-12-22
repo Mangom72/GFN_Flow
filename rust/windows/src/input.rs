@@ -108,6 +108,17 @@ pub fn key_packet(code: u16, down: bool) -> Result<INPUT> {
     Err(Error::msg(format!("This key is unavailable on the Windows keyboard: {code}.")))
 }
 
+/// One key or mouse button of an input replacement.
+pub fn input_packet(input: gfn_core::remap::Input, down: bool) -> Result<INPUT> {
+    match input {
+        gfn_core::remap::Input::Key(code) => key_packet(code, down),
+        gfn_core::remap::Input::Button(button) => {
+            let (press, release, data) = button_flags(button)?;
+            Ok(mouse(if down { press } else { release }, data, 0, 0))
+        }
+    }
+}
+
 pub fn emit(packets: &[INPUT]) -> Result<()> {
     if packets.is_empty() {
         return Ok(());

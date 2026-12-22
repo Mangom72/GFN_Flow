@@ -430,6 +430,23 @@ impl Controller {
                 _ => {}
             },
             Event::Hotkey(HotkeyEvent::Captured(chord)) => self.captured(chord),
+            Event::Hotkey(HotkeyEvent::CapturedInput(input)) => {
+                let mut m = self.lock();
+                if m.capture == Some(CaptureOwner::Remap) {
+                    m.captured_input = Some(input);
+                    drop(m);
+                    self.changed();
+                }
+            }
+            Event::Hotkey(HotkeyEvent::OpenWindow) => {
+                let free = {
+                    let m = self.lock();
+                    !m.busy && m.recording.is_none() && m.login_choice.is_none()
+                };
+                if free && !popup::is_visible() {
+                    self.show_popup();
+                }
+            }
             Event::Hotkey(HotkeyEvent::Macro { ids, address }) => self.run_shortcut_macro(&ids, &address),
             Event::Tray(TrayEvent::Activate) => {
                 // Clicking the tray icon takes focus from the popup, which hides it first; that
@@ -704,9 +721,10 @@ impl Controller {
                 let mut m = self.lock();
                 m.capture = owner.clone();
                 m.captured = None;
+                m.captured_input = None;
                 drop(m);
                 if let Some(hotkeys) = &self.hotkeys {
-                    hotkeys.set_capturing(owner.is_some());
+                    hotkeys.set_capturing(owner.is_some(), owner == Some(CaptureOwner::Remap));
                 }
                 self.changed();
             }
@@ -717,6 +735,7 @@ impl Controller {
                 self.changed();
             }
             Command::SettingsChanged => {
+                self.refresh_chords(); // The input replacements are a setting.
                 let (view, visible) = {
                     let m = self.lock();
                     (m.view, popup::is_visible())
@@ -908,7 +927,7 @@ impl Controller {
             m.login_choice = None;
             if m.capture.take().is_some()
                 && let Some(hotkeys) = &self.hotkeys {
-                    hotkeys.set_capturing(false);
+                    hotkeys.set_capturing(false, false);
                 }
         }
         popup::hide();
@@ -1854,7 +1873,7 @@ impl Controller {
                 ..Playback::default()
             };
             m.message = format!("{}: action 0/{total}, repeat 1/{}. ", mac.name, mac.repeat.max(1)) + &m.tr("F9 stops playback.");
-            let reopen = !mac.is_login() && m.settings.bool("reopen_after_macro");
+            let reopen = mac.opens_window(m.settings.bool("reopen_after_macro"));
             let type_delay = m.legacy.setting("TypeDelay", 20);
             let step_delay = m.legacy.setting("StepDelay", 15);
             let background = m.settings.bool("background_input");
@@ -1907,7 +1926,8 @@ impl Controller {
             })();
             let (message, outcome, reopen) = match result {
                 Ok(()) => (format!("{} completed. F9 now opens the list.", mac.name), Outcome::Completed, reopen),
-                Err(Error::Cancelled) => (format!("Action stopped: {}", Error::Cancelled), Outcome::Cancelled, true),
+                // A failure always opens the window, to show its reason.
+                Err(Error::Cancelled) => (format!("Action stopped: {}", Error::Cancelled), Outcome::Cancelled, mac.after_run != "hide"),
                 Err(error) => (format!("Action stopped: {error}"), Outcome::Failed, true),
             };
             let _ = events.send(Event::Finished { message, reopen, outcome, completed: runner.completed, utility: false });
@@ -2439,11 +2459,13 @@ impl Controller {
         self.changed();
     }
 
-    /// Give the keyboard hook the current macro keys: {chord: [(title pattern, macro id)]}.
+    /// Give the hooks the current input replacements and macro keys: {chord: [(title pattern, macro id)]}.
     fn refresh_chords(&self) {
         let Some(hotkeys) = &self.hotkeys else { return };
         let mut chords: HashMap<Chord, Vec<(String, String)>> = HashMap::new();
-        for mac in self.lock().library.macros() {
+        let m = self.lock();
+        hotkeys.set_rules(gfn_core::remap::rules(&gfn_core::remap::read(m.settings.get("remaps"))));
+        for mac in m.library.macros() {
             if mac.shortcut.is_empty() || !mac.enabled || mac.hidden {
                 continue;
             }
@@ -2451,6 +2473,7 @@ impl Controller {
                 chords.entry(chord).or_default().push((mac.title_re.clone(), mac.id.clone()));
             }
         }
+        drop(m);
         hotkeys.set_macro_chords(chords);
     }
 

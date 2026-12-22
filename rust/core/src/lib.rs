@@ -15,6 +15,7 @@ pub mod library;
 pub mod pattern;
 pub mod profiles;
 pub mod recorder;
+pub mod remap;
 pub mod runner;
 pub mod schedule;
 pub mod settings;

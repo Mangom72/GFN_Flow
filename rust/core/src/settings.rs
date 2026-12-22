@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::discord;
 use crate::library::atomic_write;
+use crate::remap;
 use crate::{Error, Result};
 
 /// Actions with an app-wide shortcut, in display order, with their defaults.
@@ -134,7 +135,7 @@ fn defaults() -> Map<String, Value> {
         "first_f9": true, "reopen_after_macro": true, "afk_background": true, "afk_scope": "always",
         "afk_compact": false, "background_input": false, "discord": false, "discord_app": "game",
         "discord_app_id": "", "discord_popup_name": false, "discord_games": {}, "discord_recent": [], "shortcuts": default_shortcuts(),
-        "cloud_secrets": true, "cloud_encrypt": false,
+        "cloud_secrets": true, "cloud_encrypt": false, "remaps": [],
     }) else {
         unreachable!()
     };
@@ -156,6 +157,7 @@ pub fn valid(key: &str, value: &Value) -> bool {
         "discord_app_id" => value.as_str().is_some_and(|id| id.is_empty() || discord::is_id(id)),
         "discord_games" => discord::valid_saved(value),
         "discord_recent" => discord::valid_recent(value),
+        "remaps" => remap::valid_saved(value),
         "shortcuts" => {
             let Some(map) = value.as_object() else { return false };
             let expected: Vec<&str> = SHORTCUT_ACTIONS.iter().map(|(a, _)| *a).collect();

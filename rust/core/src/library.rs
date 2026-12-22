@@ -20,6 +20,9 @@ pub const VERSION: i64 = 2;
 pub const PRIMARY_ACCOUNT: &str = "primary";
 pub const MAX_EXTRA_ACCOUNTS: usize = 15;
 pub const TYPES: [(&str, &str); 2] = [("login", "Login Macros"), ("normal", "Normal Macros")];
+/// Whether the F9 popup opens after a macro runs.
+pub const AFTER_RUN: [(&str, &str); 3] =
+    [("", "Same as Settings"), ("show", "Open the window"), ("hide", "Do not open the window")];
 
 fn yes() -> bool {
     true
@@ -70,6 +73,10 @@ pub struct Macro {
     /// Daily run time "HH:MM" of a normal macro (schedule.rs); left out of the file while unset.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub schedule: String,
+    /// Whether the F9 popup opens after a run: "show", "hide", or empty to follow Settings. Left
+    /// out of the file while empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub after_run: String,
     #[serde(default)]
     pub credential_key: String,
     #[serde(default)]
@@ -87,6 +94,15 @@ pub struct Macro {
 impl Macro {
     pub fn is_login(&self) -> bool {
         self.kind == "login"
+    }
+
+    /// Whether the F9 popup opens once a run completes; `default` is the setting for normal macros.
+    pub fn opens_window(&self, default: bool) -> bool {
+        match self.after_run.as_str() {
+            "show" => true,
+            "hide" => false,
+            _ => default && !self.is_login(),
+        }
     }
 
     /// The display name of its game.
@@ -233,6 +249,9 @@ pub fn validate(m: &Macro) -> Result<()> {
     if !m.schedule.is_empty() && m.kind != "normal" {
         return Err(Error::msg("Only normal macros can run on a schedule."));
     }
+    if !AFTER_RUN.iter().any(|(value, _)| *value == m.after_run) {
+        return Err(Error::msg("The window choice after a run must be show, hide or empty."));
+    }
     if !(0..=50).contains(&m.jitter) {
         return Err(Error::msg("Random delay must be 0–50%."));
     }
@@ -373,6 +392,7 @@ pub fn new_macro(kind: &str) -> Result<Macro> {
         user: String::new(),
         shortcut: String::new(),
         schedule: String::new(),
+        after_run: String::new(),
         account_key: String::new(),
         login_limit: 0,
         login_accounts: Vec::new(),
@@ -1143,6 +1163,18 @@ mod tests {
         m.shortcut = "Mouse4".into();
         assert!(validate(&m).is_ok());
         m.shortcut = "F13".into();
+        assert!(validate(&m).is_err());
+        m.shortcut.clear();
+        assert!(m.opens_window(true) && !m.opens_window(false));
+        assert!(serde_json::to_value(&m).unwrap().get("after_run").is_none());
+        m.after_run = "hide".into();
+        assert!(validate(&m).is_ok() && !m.opens_window(true));
+        m.kind = "login".into();
+        m.after_run.clear();
+        assert!(!m.opens_window(true));
+        m.after_run = "show".into();
+        assert!(m.opens_window(false));
+        m.after_run = "maybe".into();
         assert!(validate(&m).is_err());
         let value = json!({"id": "x", "name": "n", "game": "g", "title_re": "g", "kind": "normal",
             "repeat": true, "ref_width": 1, "ref_height": 1, "repeat_delay": 0, "step_delay": 0, "steps": ["wait:1"]});

@@ -4,6 +4,7 @@
 mod cloud;
 mod discord;
 mod picker;
+mod remaps;
 mod settings;
 mod snapshot;
 mod studio;

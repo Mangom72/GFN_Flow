@@ -73,7 +73,9 @@ pub fn as_window(hwnd: HWND) -> Window {
         }
         // Debug builds: GFN_FLOW_NO_GAMES hides GFN, so the screen check is the same while it runs.
         let hidden = cfg!(debug_assertions) && std::env::var_os("GFN_FLOW_NO_GAMES").is_some();
-        let trusted = !hidden && process_image(pid).is_some_and(|image| is_gfn_image(&image));
+        // GFN_FLOW_TEST_GAME makes one window, by its title, count as a GFN game for a test drive.
+        let test = cfg!(debug_assertions) && std::env::var("GFN_FLOW_TEST_GAME").is_ok_and(|t| !t.is_empty() && t == title);
+        let trusted = test || !hidden && process_image(pid).is_some_and(|image| is_gfn_image(&image));
         Window {
             address,
             title,

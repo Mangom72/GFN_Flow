@@ -76,6 +76,8 @@ impl Default for Playback {
 pub enum CaptureOwner {
     Settings(String),
     Macro,
+    /// An input replacement: any key or side button, not only shortcuts.
+    Remap,
 }
 
 /// A login macro with several accounts asks which one to use.
@@ -269,6 +271,7 @@ pub struct Model {
     pub shortcuts: BTreeMap<String, String>,
     pub capture: Option<CaptureOwner>,
     pub captured: Option<Chord>,
+    pub captured_input: Option<String>,
     pub login_choice: Option<LoginChoice>,
     /// Bumped whenever the popup should reset to its first page.
     pub reset_seq: u64,

@@ -692,6 +692,17 @@ impl State {
             }
             check(ui, &mut draft.m.enabled, page.tr("Enabled"));
             self.shortcut(ui, page, draft);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                field_label(ui, page.tr("Window after it runs"));
+                let title = |value: &str| gfn_core::library::AFTER_RUN.iter().find(|(v, _)| *v == value).map(|(_, t)| page.tr(t)).unwrap_or_default();
+                combo("after-run", title(&draft.m.after_run), width).show_ui(ui, |ui| {
+                    for (value, _) in gfn_core::library::AFTER_RUN {
+                        ui.selectable_value(&mut draft.m.after_run, value.to_string(), title(value));
+                    }
+                });
+                muted(ui, page.tr("If the macro fails, the window always opens to show why."));
+            });
             if draft.m.kind == "normal" {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;

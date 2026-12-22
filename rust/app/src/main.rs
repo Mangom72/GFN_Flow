@@ -125,6 +125,7 @@ fn run(initial: Option<String>) {
         shortcuts,
         capture: None,
         captured: None,
+        captured_input: None,
         login_choice: None,
         reset_seq: 0,
         requested_view: None,

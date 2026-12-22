@@ -33,6 +33,7 @@ Playing through GeForce NOW (GFN) often means repeating the same sign-in and men
 | Feature | What it does |
 | --- | --- |
 | **Game macros** | Record or edit key presses, clicks, drags, wheel ticks, and waits; play them back only in the matching game. |
+| **Input replacements** | In GFN, make a key or mouse side button act as another key, key combination or mouse button. |
 | **First-F9 login** | The first F9 after a game starts runs that game's login macro once. |
 | **Multiple accounts** | Reuse one login macro with different accounts. An account picker appears only when there are two or more. |
 | **Visual workflows** | When a chosen image appears on the game screen, click it, press a key, or run a macro. |
@@ -89,7 +90,7 @@ Choose in **Settings → F9 behavior → Open the picker**.
 | When GeForce NOW is focused | Only while a GFN window is selected |
 | When a GFN game is running | While a GFN game is detected, even in the background |
 
-Turn off **Run login macro on first F9** to make F9 always open the list. Turn on **Reopen picker after normal macros** to choose the next macro right after one finishes.
+Turn off **Run login macro on first F9** to make F9 always open the list. Turn on **Reopen picker after normal macros** to choose the next macro right after one finishes. To decide for one macro, choose **Open the window** or **Do not open the window** under **Window after it runs** in its settings. If a macro fails, the window always opens to show why.
 
 ### Login macros and multiple accounts
 
@@ -157,6 +158,14 @@ GFN Flow remembers each game it detects so you can choose it for macros. In **Se
 Change F9, F10, F12 and the anti-AFK toggle in **Settings → Shortcuts** to any F1–F12 key or mouse side button, with optional Ctrl, Alt, or Shift. Every shortcut except F9 can be cleared to leave it unassigned. The back side button shows as `Mouse4` and the forward one as `Mouse5`; one used as an app shortcut no longer goes back or forward in other apps (for the hotspot, only in GFN windows).
 
 Each macro can have its own key too. In Macro Studio, open a macro's settings, select **Shortcut** and press a key or mouse side button: it then runs that macro while its game is the focused GFN window. Keys must differ within one game but may repeat across games, and app shortcuts from Settings cannot be used.
+
+### Input replacements
+
+Under **Settings → Input replacements**, select **Add a replacement**, then set the input to replace on the left and what it becomes on the right. You can replace one key or a mouse side button; it can become a key, a combination such as `Ctrl+C`, or a mouse button. It stays pressed for as long as you hold it.
+
+It works only while a GFN game is in front, and you can limit it to one game. With **Open the window afterwards** on, the F9 popup opens when you release the input. Nothing is replaced while a macro runs or records, and an app shortcut, or a macro shortcut of that game, on the same input goes first.
+
+### Other tools
 
 Less frequent tools sit in the **⋮ (More tools)** menu of the F9 popup toolbar. **Calibrate login** re-records the login click positions while the game is open (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> records, F9 cancels). **Force restart GeForce NOW…** closes and reopens GFN after a confirmation.
 

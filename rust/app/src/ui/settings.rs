@@ -30,7 +30,7 @@ const INFO: [(&str, &str); 11] = [
     ),
     (
         "Reopen picker after normal macros",
-        "When a normal macro finishes successfully, this popup opens again so you can run the next one. Login macros never reopen it.",
+        "When a normal macro finishes successfully, this popup opens again so you can run the next one. Login macros do not reopen it. Each macro can choose for itself in Macro Studio.",
     ),
     (
         "Where anti-AFK works",
@@ -63,6 +63,7 @@ pub struct State {
     vpn: super::vpn::State,
     discord: super::discord::Panel,
     cloud: super::cloud::Panel,
+    remaps: super::remaps::Panel,
     target: Option<String>,
     status: String,
     notice: String,
@@ -171,6 +172,8 @@ impl State {
         self.cloud.ui(ui, page);
         self.vpn.ui(ui, page);
         self.shortcuts(ui, page);
+        bar_section(ui, &page.tr("Input replacements"), Some(&page.tr(super::remaps::INFO)));
+        self.remaps.ui(ui, page);
         bar_section(ui, &page.tr("Experimental"), None);
         self.toggle(ui, page, "Run macros without moving your mouse", "background_input");
     }
