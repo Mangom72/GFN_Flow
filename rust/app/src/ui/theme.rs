@@ -89,6 +89,8 @@ fn fonts() -> FontDefinitions {
 }
 
 pub fn style(ctx: &egui::Context) {
+    // egui quits on Ctrl+Q by itself; this app keeps working in the background.
+    ctx.options_mut(|o| o.quit_shortcuts.clear());
     ctx.set_fonts(fonts());
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BACKGROUND;
@@ -369,5 +371,28 @@ pub fn sized_icon(ctx: &egui::Context, name: &str, size: f32) -> egui::Image<'st
     match texture(ctx, name) {
         Some(handle) => egui::Image::from_texture(egui::load::SizedTexture::new(handle.id(), size)).fit_to_exact_size(size),
         None => egui::Image::from_texture(egui::load::SizedTexture::new(egui::TextureId::default(), size)).tint(Color32::TRANSPARENT),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether Ctrl+Q asks the window to close.
+    fn ctrl_q_closes(ctx: &egui::Context) -> bool {
+        let modifiers = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+        let key = egui::Event::Key { key: egui::Key::Q, physical_key: None, pressed: true, repeat: false, modifiers };
+        let input = egui::RawInput { events: vec![key], ..Default::default() };
+        let mut output = ctx.run_ui(input, |_| {});
+        output.textures_delta.clear(); // Nothing is drawn.
+        output.viewport_output.values().any(|v| v.commands.contains(&egui::ViewportCommand::Close))
+    }
+
+    #[test]
+    fn ctrl_q_does_not_quit() {
+        assert!(ctrl_q_closes(&egui::Context::default())); // What egui does by itself.
+        let ctx = egui::Context::default();
+        style(&ctx);
+        assert!(!ctrl_q_closes(&ctx));
     }
 }

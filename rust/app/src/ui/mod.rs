@@ -150,7 +150,11 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // eframe shows its window after the first frame; the popup stays hidden until the
         // controller shows it.
-        let shown = self.model.lock().map(|m| m.visible).unwrap_or(false);
+        let (shown, waiting) = self.model.lock().map(|m| (m.visible, m.capture.is_some())).unwrap_or_default();
+        // Alt+F4 while a field waits for a key is that key, not a wish to quit.
+        if waiting && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         if !shown {
             self.had_focus = false;
             crate::popup::hide_now();

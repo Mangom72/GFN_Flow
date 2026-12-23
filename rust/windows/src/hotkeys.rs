@@ -700,6 +700,13 @@ mod tests {
         assert_eq!(shared.capture_key(29, false), Taken::Yes);
         assert_eq!(shared.capture_key(29, true), Taken::No); // The wait is over.
         wait();
+        // As the hook sees a real Ctrl+Q.
+        let (ctrl, q) = (evdev_code(0xa2, 0x1d, 0).unwrap(), evdev_code(0x51, 0x10, 0).unwrap());
+        assert_eq!(shared.capture_key(ctrl, true), Taken::Yes);
+        assert_eq!(shared.capture_key(q, true), Taken::Captured("key:Ctrl+Q".into()));
+        assert_eq!(shared.capture_key(q, false), Taken::Yes);
+        assert_eq!(shared.capture_key(ctrl, false), Taken::Yes);
+        wait();
         assert_eq!(shared.capture_key(42, true), Taken::Yes);
         assert_eq!(shared.capture_key(42, false), Taken::Captured("key:Shift".into()));
         assert!(shared.capture_held.lock().unwrap().is_empty());

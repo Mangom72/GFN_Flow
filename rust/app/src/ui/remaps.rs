@@ -17,6 +17,8 @@ pub const INFO: &str = "While a GFN game is in front, a key or mouse side button
 pub struct Panel {
     /// The field that waits for an input: entry, and whether it is the replaced input.
     waiting: Option<(usize, bool, Instant)>,
+    /// The entry whose list of replacements is open; a key pressed meanwhile is taken too.
+    open: Option<usize>,
     status: String,
 }
 
@@ -24,7 +26,7 @@ impl Panel {
     pub fn ui(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         let saved = remap::read(page.m.settings.get("remaps"));
         let mut list = saved.clone();
-        self.take_input(page, &mut list);
+        self.take_input(ui.ctx(), page, &mut list);
         let games = page.m.library.game_options(&page.m.profiles);
         let app: Vec<_> = page.m.app_shortcuts().iter().filter_map(|l| shortcut_chord(l)).collect();
         let macros: Vec<_> = page
@@ -63,6 +65,7 @@ impl Panel {
         }
         if let Some(index) = removed {
             list.remove(index);
+            self.open = None;
             self.stop(page);
         }
         if !self.status.is_empty() {
@@ -80,10 +83,13 @@ impl Panel {
     }
 
     /// The input the hooks caught for the waiting field.
-    fn take_input(&mut self, page: &mut Page, list: &mut [Remap]) {
+    fn take_input(&mut self, ctx: &egui::Context, page: &mut Page, list: &mut [Remap]) {
         let Some((index, source, since)) = self.waiting else { return };
         if let Some(input) = page.m.captured_input.take() {
             self.stop(page);
+            if self.open.is_some() {
+                egui::Popup::close_all(ctx);
+            }
             let Some(entry) = list.get_mut(index) else { return };
             if !source {
                 entry.to = input;
@@ -137,7 +143,7 @@ impl Panel {
                     ui.label(RichText::new("→").color(MUTED).size(13.0));
                     let waiting = waits(self, false);
                     let mut choice = None;
-                    combo("to", shown(page, &entry.to, waiting), half).truncate().show_ui(ui, |ui| {
+                    let list = combo("to", shown(page, &entry.to, waiting), half).truncate().show_ui(ui, |ui| {
                         if ui.selectable_label(waiting, page.tr("Press a key or combination…")).clicked() {
                             choice = Some(None);
                         }
@@ -148,8 +154,22 @@ impl Panel {
                             }
                         }
                     });
+                    if list.inner.is_some() {
+                        if self.open != Some(index) {
+                            self.open = Some(index);
+                            self.wait(page, index, false);
+                        }
+                    } else if self.open == Some(index) {
+                        self.open = None; // Closed without a choice.
+                        if waits(self, false) {
+                            self.stop(page);
+                        }
+                    }
                     match choice {
-                        Some(None) => self.wait(page, index, false),
+                        Some(None) => {
+                            self.open = None;
+                            self.wait(page, index, false);
+                        }
                         Some(Some(value)) => {
                             entry.to = value;
                             if self.waiting.is_some() {
