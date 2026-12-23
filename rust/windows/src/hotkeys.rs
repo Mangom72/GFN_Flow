@@ -453,7 +453,10 @@ impl Registry {
                     Some(number) => {
                         added.insert(*chord, number);
                     }
-                    None if !partial => return Err(Error::msg("That shortcut is already in use or reserved by Windows.")),
+                    // Another app may hold the calibration key; that is no reason to lose the user's shortcuts.
+                    None if !partial && *chord != CALIBRATION_CHORD => {
+                        return Err(Error::msg("That shortcut is already in use or reserved by Windows."));
+                    }
                     None => {}
                 }
             }
@@ -710,6 +713,30 @@ mod tests {
         assert_eq!(shared.capture_key(42, true), Taken::Yes);
         assert_eq!(shared.capture_key(42, false), Taken::Captured("key:Shift".into()));
         assert!(shared.capture_held.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn saved_shortcuts_survive_a_taken_calibration_key() {
+        let taken = |chord: Chord, id| unsafe { RegisterHotKey(std::ptr::null_mut(), id, chord.0, chord.1) } != 0;
+        let free = |id| unsafe { UnregisterHotKey(std::ptr::null_mut(), id) };
+        // Held here, unless another app holds it already.
+        taken(CALIBRATION_CHORD, 0xb001);
+        let shared = Shared::default();
+        let mut registry = Registry { mouse: MouseHook(std::ptr::null_mut()), registered: BTreeMap::new(), bound: HashMap::new(), next_id: 1 };
+        let saved = |picker: &str| -> BTreeMap<String, String> {
+            [("picker", picker), ("vpn", ""), ("afk", "Ctrl+Alt+Shift+F10"), ("hotspot", "")].map(|(a, l)| (a.into(), l.into())).into()
+        };
+        registry.apply(&shared, &saved("Ctrl+Alt+Shift+F11"), false, true).unwrap();
+        let mut actions: Vec<String> = registry.bound.values().map(|(_, action)| action.clone()).collect();
+        actions.sort();
+        assert_eq!(actions, ["afk", "picker"]);
+        // A taken shortcut of the user's own is still an error, and nothing changes.
+        assert!(taken((7, 0x77), 0xb002));
+        assert!(registry.apply(&shared, &saved("Ctrl+Alt+Shift+F8"), false, true).is_err());
+        assert!(registry.registered.contains_key(&(7, 0x7a)));
+        registry.bound.keys().for_each(|number| registry.unregister(*number));
+        free(0xb001);
+        free(0xb002);
     }
 
     /// Presses real side buttons and F13–F16, so it runs only when asked for:
