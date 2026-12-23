@@ -22,6 +22,33 @@ pub struct Panel {
     status: String,
 }
 
+/// A key that reached the window itself, with its modifiers ("key:Ctrl+Q").
+fn typed_input(ctx: &egui::Context) -> Option<String> {
+    let (key, modifiers) = ctx.input(|input| {
+        input.events.iter().find_map(|event| match event {
+            egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers } => Some((physical_key.unwrap_or(*key).name(), *modifiers)),
+            // egui turns these three combinations into events of their own.
+            egui::Event::Copy => Some(("C", egui::Modifiers::CTRL)),
+            egui::Event::Cut => Some(("X", egui::Modifiers::CTRL)),
+            egui::Event::Paste(_) => Some(("V", egui::Modifiers::CTRL)),
+            _ => None,
+        })
+    })?;
+    let name = match key {
+        "Backtick" => "Grave",
+        "OpenBracket" => "LeftBrace",
+        "CloseBracket" => "RightBrace",
+        "Quote" => "Apostrophe",
+        "Period" => "Dot",
+        "Equals" => "Equal",
+        name => name,
+    };
+    let held = [(modifiers.ctrl, "Ctrl"), (modifiers.shift, "Shift"), (modifiers.alt, "Alt")];
+    let chord: Vec<&str> = held.iter().filter(|(on, _)| *on).map(|(_, name)| *name).chain([name]).collect();
+    let codes = gfn_core::keys::key_codes(&chord.join("+")).ok()?;
+    Some(remap::key_text(&codes))
+}
+
 impl Panel {
     pub fn ui(&mut self, ui: &mut egui::Ui, page: &mut Page) {
         let saved = remap::read(page.m.settings.get("remaps"));
@@ -85,7 +112,8 @@ impl Panel {
     /// The input the hooks caught for the waiting field.
     fn take_input(&mut self, ctx: &egui::Context, page: &mut Page, list: &mut [Remap]) {
         let Some((index, source, since)) = self.waiting else { return };
-        if let Some(input) = page.m.captured_input.take() {
+        // The hook takes the keys before any window gets them; one it missed arrives here.
+        if let Some(input) = page.m.captured_input.take().or_else(|| typed_input(ctx)) {
             self.stop(page);
             if self.open.is_some() {
                 egui::Popup::close_all(ctx);

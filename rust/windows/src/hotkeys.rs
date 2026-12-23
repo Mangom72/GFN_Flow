@@ -100,7 +100,9 @@ impl Shared {
 
     /// While an input replacement field waits: one key with the modifiers held before it, or a
     /// modifier pressed and released alone. Releases are taken too, even once the wait is over.
-    fn capture_key(&self, code: u16, down: bool) -> Taken {
+    /// `pressed` tells the modifiers (Alt=1|Ctrl=2|Shift=4) that Windows knows to be down: the
+    /// wait may have begun after them, or the hook may have missed them.
+    fn capture_key(&self, code: u16, down: bool, pressed: impl FnOnce() -> u32) -> Taken {
         let waiting = self.capture_input.load(Ordering::SeqCst);
         let mut held = self.capture_held.lock().unwrap();
         let known = held.contains(&code);
@@ -127,8 +129,15 @@ impl Shared {
             return Taken::Yes;
         }
         self.capture_input.store(false, Ordering::SeqCst);
-        // Up to four modifiers fit beside the key (keys::key_codes).
-        let chord: Vec<u16> = held.iter().copied().filter(|c| remap::is_modifier(*c)).take(4).chain([code]).collect();
+        let mut chord: Vec<u16> = held.iter().copied().filter(|c| remap::is_modifier(*c)).collect();
+        let pressed = pressed();
+        for (mask, left, right) in [(1, 56, 100), (4, 42, 54), (2, 29, 97)] {
+            if pressed & mask != 0 && !chord.contains(&left) && !chord.contains(&right) {
+                chord.insert(0, left);
+            }
+        }
+        chord.truncate(4); // More do not fit beside the key (keys::key_codes).
+        chord.push(code);
         Taken::Captured(remap::key_text(&chord))
     }
 
@@ -260,9 +269,22 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
     if code >= 0 {
         if let Some(state) = HOOK.get() {
             let event = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
+            let down = event.flags & 0x80 == 0;
+            let vk = event.vkCode;
+            let code = evdev_code(vk, event.scanCode, event.flags);
+            // A waiting field also takes keys that another program sends, such as a mouse or
+            // keyboard tool. VK_PACKET is typed text, not a key.
+            if let Some(code) = code.filter(|_| vk != 0xe7) {
+                match state.shared.capture_key(code, down, keyboard_modifiers) {
+                    Taken::No => {}
+                    Taken::Yes => return 1,
+                    Taken::Captured(input) => {
+                        (state.sink)(HotkeyEvent::CapturedInput(input));
+                        return 1;
+                    }
+                }
+            }
             if event.flags & 0x12 == 0 || ignored_flags() == 0 {
-                let down = event.flags & 0x80 == 0;
-                let vk = event.vkCode;
                 if state.swallowed.load(Ordering::Relaxed) == vk && vk != 0 {
                     // The game never saw this key go down, so it must not see it repeat or go up.
                     if !down {
@@ -270,16 +292,7 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
                     }
                     return 1;
                 }
-                let code = evdev_code(vk, event.scanCode, event.flags);
                 if let Some(code) = code {
-                    match state.shared.capture_key(code, down) {
-                        Taken::No => {}
-                        Taken::Yes => return 1,
-                        Taken::Captured(input) => {
-                            (state.sink)(HotkeyEvent::CapturedInput(input));
-                            return 1;
-                        }
-                    }
                     let from = Input::Key(code);
                     if down && state.shared.repeat_rule(from) {
                         return 1;
@@ -691,27 +704,35 @@ mod tests {
     #[test]
     fn captures_keys_with_their_modifiers() {
         let shared = Shared::default();
-        assert_eq!(shared.capture_key(30, true), Taken::No);
+        assert_eq!(shared.capture_key(30, true, || 0), Taken::No);
         let wait = || shared.capture_input.store(true, Ordering::SeqCst);
         wait();
-        assert_eq!(shared.capture_key(30, false), Taken::No); // Pressed before the wait began.
-        assert_eq!(shared.capture_key(29, true), Taken::Yes);
-        assert_eq!(shared.capture_key(29, true), Taken::Yes);
-        assert_eq!(shared.capture_key(46, true), Taken::Captured("key:Ctrl+C".into()));
-        assert_eq!(shared.capture_key(46, true), Taken::Yes);
-        assert_eq!(shared.capture_key(46, false), Taken::Yes);
-        assert_eq!(shared.capture_key(29, false), Taken::Yes);
-        assert_eq!(shared.capture_key(29, true), Taken::No); // The wait is over.
+        assert_eq!(shared.capture_key(30, false, || 0), Taken::No); // Pressed before the wait began.
+        assert_eq!(shared.capture_key(29, true, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(29, true, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(46, true, || 0), Taken::Captured("key:Ctrl+C".into()));
+        assert_eq!(shared.capture_key(46, true, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(46, false, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(29, false, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(29, true, || 0), Taken::No); // The wait is over.
         wait();
         // As the hook sees a real Ctrl+Q.
         let (ctrl, q) = (evdev_code(0xa2, 0x1d, 0).unwrap(), evdev_code(0x51, 0x10, 0).unwrap());
-        assert_eq!(shared.capture_key(ctrl, true), Taken::Yes);
-        assert_eq!(shared.capture_key(q, true), Taken::Captured("key:Ctrl+Q".into()));
-        assert_eq!(shared.capture_key(q, false), Taken::Yes);
-        assert_eq!(shared.capture_key(ctrl, false), Taken::Yes);
+        assert_eq!(shared.capture_key(ctrl, true, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(q, true, || 0), Taken::Captured("key:Ctrl+Q".into()));
+        assert_eq!(shared.capture_key(q, false, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(ctrl, false, || 0), Taken::Yes);
         wait();
-        assert_eq!(shared.capture_key(42, true), Taken::Yes);
-        assert_eq!(shared.capture_key(42, false), Taken::Captured("key:Shift".into()));
+        assert_eq!(shared.capture_key(42, true, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(42, false, || 0), Taken::Captured("key:Shift".into()));
+        wait(); // Ctrl was down before the wait began.
+        assert_eq!(shared.capture_key(q, true, || 2), Taken::Captured("key:Ctrl+Q".into()));
+        assert_eq!(shared.capture_key(q, false, || 2), Taken::Yes);
+        wait(); // Windows and the hook both know of Ctrl.
+        assert_eq!(shared.capture_key(ctrl, true, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(q, true, || 6), Taken::Captured("key:Shift+Ctrl+Q".into()));
+        assert_eq!(shared.capture_key(q, false, || 0), Taken::Yes);
+        assert_eq!(shared.capture_key(ctrl, false, || 0), Taken::Yes);
         assert!(shared.capture_held.lock().unwrap().is_empty());
     }
 

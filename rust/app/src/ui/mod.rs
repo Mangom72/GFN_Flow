@@ -96,9 +96,15 @@ impl eframe::App for App {
         for entry in keys {
             if let Some(text) = entry.strip_prefix("t:") {
                 raw_input.events.push(egui::Event::Text(text.to_string()));
-            } else if let Some(key) = entry.strip_prefix("k:").and_then(egui::Key::from_name) {
-                for pressed in [true, false] {
-                    raw_input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+            } else if let Some(name) = entry.strip_prefix("k:") {
+                let (name, modifiers) = match name.strip_prefix("Ctrl+") {
+                    Some(name) => (name, egui::Modifiers::CTRL | egui::Modifiers::COMMAND),
+                    None => (name, egui::Modifiers::NONE),
+                };
+                if let Some(key) = egui::Key::from_name(name) {
+                    for pressed in [true, false] {
+                        raw_input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+                    }
                 }
             }
             ctx.request_repaint();
