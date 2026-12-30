@@ -21,7 +21,7 @@ GFN Flow가 Google API에서 받은 정보를 사용하고 다른 앱으로 전�
 
 ### 그 밖의 통신
 
-- **Discord에 게임 표시**를 켜면 게임 이름을 이 PC의 Discord 앱에 전달하고, Discord의 게임 목록을 discord.com에서 받습니다.
+- **Discord에 게임 표시**를 켜면 게임 이름을 이 PC의 Discord 앱에 전달하고, Discord의 게임 목록을 discord.com에서 받습니다. 게임 이름이 한국어라 그 목록에 없으면 GFN의 한국어·영어 게임 목록을 nvidia.com에서 받아 이 PC에서 비교합니다. 하고 있는 게임의 이름은 두 사이트에 보내지 않습니다.
 - VPN 기능은 사용자가 고른 VPN 제공업체의 서버에 연결합니다.
 
 ### 문의
@@ -47,7 +47,7 @@ GFN Flow's use and transfer to any other app of information received from Google
 
 ### Other connections
 
-- With **Show the game on Discord** on, the game name is passed to the Discord app on this PC, and Discord's game list is downloaded from discord.com.
+- With **Show the game on Discord** on, the game name is passed to the Discord app on this PC, and Discord's game list is downloaded from discord.com. When the game has a Korean title that is not on that list, GFN's Korean and English game lists are downloaded from nvidia.com and compared on this PC. The name of the game you play is not sent to either site.
 - The VPN feature connects to the servers of the VPN provider the user chooses.
 
 ### Contact

@@ -1,6 +1,8 @@
 //! What Discord shows for a GFN game: the game itself instead of "GeForce NOW", or another game
 //! the user chose for that title (for example one started inside it).
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -43,11 +45,13 @@ fn plain(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Catalog {
     games: Vec<Listed>,
     /// `plain` of each name and of its aliases.
     names: Vec<(String, Vec<String>)>,
+    /// `plain` of a title GFN shows in Korean -> the English titles of that game.
+    titles: HashMap<String, Vec<String>>,
 }
 
 impl Catalog {
@@ -57,7 +61,22 @@ impl Catalog {
             .iter()
             .map(|g| (plain(&g.name), g.aliases.iter().flatten().map(|a| plain(a)).filter(|a| !a.is_empty()).collect()))
             .collect();
-        Catalog { games, names }
+        Catalog { games, names, titles: HashMap::new() }
+    }
+
+    /// The same games, also found by the Korean titles GFN uses.
+    pub fn with_titles(&self, titles: &Titles) -> Self {
+        let mut catalog = self.clone();
+        catalog.titles.clear();
+        for (shown, english) in titles {
+            catalog.titles.entry(plain(shown)).or_default().push(english.clone());
+        }
+        catalog
+    }
+
+    /// Whether GFN's list, when loaded, has this Korean title.
+    pub fn knows_title(&self, title: &str) -> bool {
+        self.titles.contains_key(&plain(&game_title(title)))
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
@@ -77,9 +96,19 @@ impl Catalog {
         self.games.iter().find(|g| g.id == id)
     }
 
-    /// The game called `name`: by name, then by alias, then by the part after a short prefix
-    /// ("NTE: Neverness to Everness"). An alias or a prefix must lead to one game only.
+    /// The game called `name`, or whose Korean title on GFN is `name`. A Korean title must lead
+    /// to one game only.
     pub fn find(&self, name: &str) -> Option<&Listed> {
+        self.find_listed(name).or_else(|| {
+            let mut found = self.titles.get(&plain(name))?.iter().filter_map(|english| self.find_listed(english));
+            let first = found.next()?;
+            found.all(|g| g.id == first.id).then_some(first)
+        })
+    }
+
+    /// By name, then by alias, then by the part after a short prefix ("NTE: Neverness to
+    /// Everness"). An alias or a prefix must lead to one game only.
+    fn find_listed(&self, name: &str) -> Option<&Listed> {
         let wanted = plain(name);
         if wanted.is_empty() {
             return None;
@@ -106,7 +135,11 @@ impl Catalog {
         if is_id(query) {
             return self.by_id(query).into_iter().collect();
         }
-        let wanted = plain(&game_name(query)); // Also the Korean names GFN uses.
+        // Also the Korean names GFN uses.
+        let wanted = match self.titles.get(&plain(query)).and_then(|t| t.first()) {
+            Some(english) => plain(english),
+            None => plain(&game_name(query)),
+        };
         if wanted.is_empty() {
             return Vec::new();
         }
@@ -134,6 +167,46 @@ impl Catalog {
         found.sort_by(|a, b| (a.0, a.1, &a.2.name).cmp(&(b.0, b.1, &b.2.name)));
         found.into_iter().take(limit).map(|(_, _, game)| game).collect()
     }
+}
+
+/// (Korean title, English title) of GFN's games. GFN names its window in the language of its app,
+/// while Discord's list has mostly English names.
+pub type Titles = Vec<(String, String)>;
+
+/// The query for one page of GFN's public game list; `after` is the cursor of the page before.
+pub fn titles_query(language: &str, after: &str) -> String {
+    format!(r#"{{ apps(country:"KR" language:"{language}" after:"{after}") {{ pageInfo {{ endCursor hasNextPage }} items {{ id title }} }} }}"#)
+}
+
+/// One page: (game ID, title) and the cursor of the next page.
+pub fn titles_page(bytes: &[u8]) -> Result<(Titles, Option<String>)> {
+    let page: Value = serde_json::from_slice(bytes).unwrap_or_default();
+    let apps = &page["data"]["apps"];
+    let Some(items) = apps["items"].as_array() else { bail!("GFN's game list could not be read.") };
+    let games = items.iter().filter_map(|g| Some((g["id"].as_str()?.to_string(), g["title"].as_str()?.to_string()))).collect();
+    let next = apps["pageInfo"]["endCursor"].as_str().filter(|c| {
+        apps["pageInfo"]["hasNextPage"] == true && !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=-_".contains(&b))
+    });
+    Ok((games, next.map(String::from)))
+}
+
+/// Join the Korean and English lists by game ID, leaving out titles that are the same in both.
+pub fn pair_titles(korean: Titles, english: Titles) -> Titles {
+    let english: HashMap<String, String> = english.into_iter().collect();
+    korean
+        .into_iter()
+        .filter_map(|(id, title)| Some((title, english.get(&id)?.clone())))
+        .filter(|(title, english)| !plain(title).is_empty() && plain(title) != plain(english))
+        .collect()
+}
+
+/// Whether GFN's list is needed to recognize this window title: the user chose nothing for it,
+/// Discord's list does not have it, and it is not in Latin letters only.
+pub fn wants_titles(settings: &Settings, title: &str, catalog: &Catalog) -> bool {
+    title.chars().any(|c| c.is_alphabetic() && !c.is_ascii())
+        && !catalog.knows_title(title)
+        && choice(settings, title) == Choice::Auto
+        && catalog.find(&game_name(title)).is_none()
 }
 
 /// A game the user chose: from the list (with its ID) or typed (without one).
@@ -347,6 +420,41 @@ mod tests {
         assert_eq!(id("Salsa Now"), None);
         assert_eq!(id("™"), None);
         assert!(Catalog::parse(b"[]").is_err() && Catalog::parse(b"<html>").is_err());
+    }
+
+    fn page(items: &str, more: bool) -> Vec<u8> {
+        format!(r#"{{"data":{{"apps":{{"pageInfo":{{"endCursor":"MTA=","hasNextPage":{more}}},"items":[{items}]}}}}}}"#).into_bytes()
+    }
+
+    #[test]
+    fn korean_titles_lead_to_discords_games() {
+        let korean = r#"{"id":"z","title":"젠레스 존 제로"},{"id":"w","title":"Wuthering Waves"},{"id":"a","title":"뗏목"},{"id":"b","title":"뗏목"},{"id":"n","title":"없는 게임"},{"id":"k","title":"한국 전용"}"#;
+        let english = r#"{"id":"n","title":"Not on Discord"},{"id":"z","title":"Zenless Zone Zero"},{"id":"w","title":"Wuthering Waves"},{"id":"a","title":"Raft"},{"id":"b","title":"Super Raft Boat"}"#;
+        let (korean, next) = titles_page(&page(korean, true)).unwrap();
+        assert_eq!(next.as_deref(), Some("MTA="));
+        assert!(titles_query("ko_KR", "MTA=").contains(r#"language:"ko_KR" after:"MTA=""#));
+        let (english, next) = titles_page(&page(english, false)).unwrap();
+        assert_eq!(next, None);
+        assert!(titles_page(br#"{"errors":[]}"#).is_err() && titles_page(b"<html>").is_err());
+        let titles = pair_titles(korean, english);
+        assert_eq!(titles.len(), 4);
+
+        let (_dir, mut s) = settings();
+        let (before, window) = (catalog(), "GeForce NOW 젠레스 존 제로");
+        assert!(wants_titles(&s, window, &before));
+        assert_eq!(presence(&s, window, &before, 5), Err(Problem::Unlisted));
+        assert!(!wants_titles(&s, "GeForce NOW 명조", &before) && !wants_titles(&s, "GeForce NOW Unknown", &before));
+        let c = before.with_titles(&titles);
+        assert!(!wants_titles(&s, window, &c) && c.knows_title(window));
+        let shown = presence(&s, window, &c, 5).unwrap();
+        assert_eq!((shown.client_id.as_str(), shown.name.as_str()), ("333333333333333333", "Zenless Zone Zero"));
+        assert_eq!(c.search("젠레스 존 제로", 3)[0].id, "333333333333333333");
+        // One title of two games, and a game Discord does not list.
+        assert_eq!(c.find("뗏목"), None);
+        assert!(c.find("없는 게임").is_none() && !wants_titles(&s, "없는 게임", &c));
+        // The user's own choice needs no list.
+        choose(&mut s, window, &Choice::Hidden).unwrap();
+        assert!(!wants_titles(&s, window, &before));
     }
 
     #[test]

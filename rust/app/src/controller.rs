@@ -144,6 +144,8 @@ pub enum Event {
     VisualImported { token: u64, result: std::result::Result<RgbImage, String> },
     FileChosen { exporting: bool, path: String },
     DiscordList(std::result::Result<gfn_core::discord::Catalog, String>),
+    /// Discord's list with GFN's Korean titles.
+    DiscordTitles(std::result::Result<gfn_core::discord::Catalog, String>),
     DiscordStatus(discord::Status),
     CloudSignedIn(std::result::Result<String, String>),
     CloudSynced { result: std::result::Result<Option<CloudStep>, String>, force: Force },
@@ -193,6 +195,7 @@ pub struct Controller {
     discord_session: Option<DiscordSession>,
     discord_loading: bool,
     discord_list_after: Instant,
+    discord_titles_after: Instant,
     cloud_cancel: Arc<AtomicBool>,
     /// When to look for changes again, and when the cloud copy was last checked.
     cloud_next: Instant,
@@ -308,6 +311,7 @@ impl Controller {
             discord_session: None,
             discord_loading: false,
             discord_list_after: Instant::now(),
+            discord_titles_after: Instant::now(),
             cloud_cancel: Arc::new(AtomicBool::new(false)),
             cloud_next: Instant::now() + Duration::from_secs(10),
             cloud_checked: None,
@@ -642,6 +646,22 @@ impl Controller {
                         self.discord_shows("", "Discord's game list could not be downloaded.");
                     }
                 }
+            }
+            Event::DiscordTitles(result) => {
+                self.discord_loading = false;
+                // A title GFN's list does not have is looked up again later.
+                let wait = match result {
+                    Ok(catalog) => {
+                        self.lock().discord.catalog = Some(Arc::new(catalog));
+                        3600
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        120
+                    }
+                };
+                self.discord_titles_after = Instant::now() + Duration::from_secs(wait);
+                self.update_discord();
             }
             Event::DiscordStatus(status) => match status {
                 discord::Status::Shown(name) => self.discord_shows(&name, ""),
@@ -3049,6 +3069,16 @@ impl Controller {
             self.discord_shows("", "Open a GFN game to show it on Discord.");
             return;
         };
+        if !self.discord_loading
+            && Instant::now() >= self.discord_titles_after
+            && gfn_core::discord::wants_titles(&self.lock().settings, &title, &catalog)
+        {
+            self.discord_loading = true;
+            let (events, catalog, title) = (self.events.clone(), catalog.clone(), title.clone());
+            std::thread::spawn(move || {
+                let _ = events.send(Event::DiscordTitles(discord::load_titles(&catalog, &title).map_err(|e| e.to_string())));
+            });
+        }
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(1);
         let mut presence = gfn_core::discord::presence(&self.lock().settings, &title, &catalog, now);
         let name = presence.as_ref().map(|p| p.name.clone()).unwrap_or_default();
@@ -3072,7 +3102,9 @@ impl Controller {
                 if let Some(discord) = &mut self.discord {
                     discord.show(None);
                 }
-                self.discord_shows("", problem.message());
+                let unlisted = problem == &gfn_core::discord::Problem::Unlisted;
+                let status = if unlisted && self.discord_loading { "Loading Discord's game list…" } else { problem.message() };
+                self.discord_shows("", status);
             }
         }
     }
@@ -3136,6 +3168,7 @@ fn describe(event: &Event) -> String {
         Event::VisualImage { result, .. } => format!("visual image {}", if result.is_ok() { "ok" } else { "error" }),
         Event::VisualTested(result) => format!("visual tested {result:?}"),
         Event::DiscordList(result) => format!("discord list {}", if result.is_ok() { "ok" } else { "error" }),
+        Event::DiscordTitles(result) => format!("discord titles {}", if result.is_ok() { "ok" } else { "error" }),
         Event::DiscordStatus(status) => format!("discord {status:?}"),
         Event::CloudSignedIn(result) => format!("cloud sign-in {}", if result.is_ok() { "ok" } else { "error" }),
         Event::CloudSynced { result, .. } => match result {

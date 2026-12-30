@@ -185,7 +185,7 @@ Turn off **Page animations** for instant switching. [View the editor screenshot]
 - Account IDs and passwords are stored in Windows Credential Manager. A saved password is never shown in the editor again.
 - Macro exports omit account names, extra account profiles, and passwords. **Type text** actions are exported as written, so put sign-in details in the saved-credential actions.
 - The recording notice masks letter keys in its last-action line. Recorded input stays in memory until you save.
-- **Show the game on Discord** makes the game you play visible to others in your Discord status. It is passed only to the Discord app on this PC. The game list is downloaded from discord.com once a week.
+- **Show the game on Discord** makes the game you play visible to others in your Discord status. It is passed only to the Discord app on this PC. The game list is downloaded from discord.com once a week. To match Korean game titles with their English names, GFN's game list is also downloaded from nvidia.com.
 - **Cloud save** keeps macros, settings and game passwords in the hidden app folder of your own Google Drive once you sign in. Nothing is uploaded without signing in. [Details](CLOUD.en.md#security)
 - VPN `.conf` files contain private keys. Do not post them in public repositories or issues.
 

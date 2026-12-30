@@ -7,11 +7,11 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use gfn_core::discord::{Catalog, Presence};
+use gfn_core::discord::{Catalog, Presence, Titles, pair_titles, titles_page, titles_query};
 use gfn_core::{Result, bail};
 use serde_json::{Value, json};
 use windows_sys::Win32::System::Pipes::PeekNamedPipe;
@@ -32,6 +32,13 @@ const LIST_HOST: &str = "discord.com";
 const LIST_PATH: &str = "/api/v10/applications/detectable";
 const LIST_LIMIT: usize = 64 << 20;
 const LIST_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// The public list behind NVIDIA's web page of GFN games.
+const TITLES_URL: &str = "https://api-prod.nvidia.com/services/gfngames/v1/gameList";
+const TITLES_LIMIT: usize = 8 << 20;
+const TITLES_PAGES: usize = 30;
+/// A saved copy without the wanted title is replaced after this long: the game may be new.
+const TITLES_AGE: Duration = Duration::from_secs(24 * 3600);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
@@ -239,15 +246,70 @@ fn list_path() -> PathBuf {
     gfn_windows::paths::state_dir().join("discord-games.json")
 }
 
+fn titles_path() -> PathBuf {
+    gfn_windows::paths::state_dir().join("gfn-titles.json")
+}
+
+fn younger(path: &Path, limit: Duration) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age < limit))
+}
+
+/// `catalog` with GFN's Korean titles, to recognize the window title `wanted`: from the saved
+/// copy, or downloaded when that copy is old or does not have the title.
+pub fn load_titles(catalog: &Catalog, wanted: &str) -> Result<Catalog> {
+    let path = titles_path();
+    let saved = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Titles>(&bytes).ok());
+    let saved = saved.map(|titles| catalog.with_titles(&titles));
+    if let Some(known) = &saved
+        && younger(&path, if known.knows_title(wanted) { LIST_AGE } else { TITLES_AGE })
+    {
+        return Ok(known.clone());
+    }
+    match download_titles() {
+        Ok(titles) => {
+            if let Ok(text) = serde_json::to_vec(&titles) {
+                let _ = std::fs::create_dir_all(gfn_windows::paths::state_dir());
+                let _ = std::fs::write(&path, text);
+            }
+            Ok(catalog.with_titles(&titles))
+        }
+        Err(error) => saved.filter(|known| known.knows_title(wanted)).ok_or(error),
+    }
+}
+
+fn download_titles() -> Result<Titles> {
+    let list = |language: &str| -> Result<Titles> {
+        let (mut all, mut after) = (Titles::new(), String::new());
+        for _ in 0..TITLES_PAGES {
+            let query = titles_query(language, &after);
+            let answer = gfn_windows::http::request("POST", TITLES_URL, &[("Content-Type", "application/json")], query.as_bytes(), TITLES_LIMIT)?;
+            if answer.status != 200 {
+                bail!("GFN's game list could not be downloaded.");
+            }
+            let (games, next) = titles_page(&answer.body)?;
+            all.extend(games);
+            match next {
+                Some(cursor) => after = cursor,
+                None => break,
+            }
+        }
+        Ok(all)
+    };
+    let titles = pair_titles(list("ko_KR")?, list("en_US")?);
+    if titles.is_empty() {
+        bail!("GFN's game list could not be read.");
+    }
+    Ok(titles)
+}
+
 /// Discord's game list: the saved copy for a week, then a new one. An old copy is used while
 /// Discord cannot be reached.
 pub fn load_catalog() -> Result<Catalog> {
     let path = list_path();
     let saved = std::fs::read(&path).ok().and_then(|bytes| Catalog::parse(&bytes).ok());
-    let fresh = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .is_ok_and(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age < LIST_AGE));
-    if let (Some(catalog), true) = (&saved, fresh) {
+    if let (Some(catalog), true) = (&saved, younger(&path, LIST_AGE)) {
         return Ok(Catalog::new(catalog.games().to_vec()));
     }
     match download() {
@@ -392,6 +454,14 @@ mod tests {
             let game = catalog.find(name).unwrap_or_else(|| panic!("{name} is not listed"));
             println!("{name} -> {} {} icon {}", game.name, game.id, game.icon().is_some());
         }
+        let started = Instant::now();
+        let titles = download_titles().unwrap();
+        println!("{} Korean titles in {:.1}s", titles.len(), started.elapsed().as_secs_f64());
+        let korean = catalog.with_titles(&titles);
+        for name in ["젠레스 존 제로", "사이버펑크 2077", "콜 오브 듀티®", "Palworld / 팰월드"] {
+            println!("{name} -> {:?}", korean.find(name).map(|g| &g.name));
+        }
+        assert_eq!(korean.find("젠레스 존 제로").unwrap().name, "Zenless Zone Zero");
         let id = &catalog.find("Wuthering Waves").unwrap().id;
         assert!(Link::open(PIPE, id).is_ok());
         assert_eq!(Link::open(PIPE, "100000000000000001").err(), Some(Status::Refused));
